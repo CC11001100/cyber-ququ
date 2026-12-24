@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>赛博斗蛐蛐</title>
+<link rel="stylesheet" href="/css/style.css?v=2" />
+<script type="importmap">
+{ "imports": {
+  "three": "/vendor/three/build/three.module.js",
+  "three/addons/": "/vendor/three/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="app">
+  <canvas id="stage"></canvas>
+  <div class="vignette" aria-hidden="true"></div>
+
+  <!-- 顶部：对局信息 -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="seal">斗</span>
+      <div class="brand-text">
+        <strong>赛博斗蛐蛐</strong>
+        <span class="sub">CYBER&nbsp;QUQU&nbsp;·&nbsp;ARENA&nbsp;No.01</span>
+      </div>
+    </div>
+    <div class="match">
+      <div class="clock"><span id="clock">01:15</span><small>剩余</small></div>
+      <div class="round"><span id="roundLabel">第 1 局</span><small id="phaseLabel">准备</small></div>
+    </div>
+    <nav class="top-actions">
+      <button id="btnCam" class="chip" title="切换镜头 (V)">镜头 · 跟随</button>
+      <button id="btnSound" class="chip" title="音效开关 (M)">音效 · 开</button>
+      <button id="btnApi" class="chip chip-accent" title="API 面板 (P)">API 面板</button>
+      <button id="btnFull" class="chip" title="全屏 (F)">全屏</button>
+    </nav>
+  </header>
+
+  <!-- 左右蛐蛐 HUD -->
+  <section class="hud hud-left" id="hudA" data-side="A">
+    <div class="hud-head">
+      <span class="side-tag">左位 · ququ:left</span>
+      <span class="ctrl-tag" id="ctrlA">AI</span>
+    </div>
+    <div class="name-row">
+      <h2 id="nameA">赤砂将军</h2>
+      <span class="variant" id="variantA">重型 · 顶翻型</span>
+    </div>
+    <div class="bar hp"><i id="hpA"></i><b id="hpTextA">100</b></div>
+    <div class="meters">
+      <div class="meter"><label>体力</label><div class="bar stamina"><i id="stA"></i></div></div>
+      <div class="meter"><label>架势</label><div class="bar balance"><i id="balA"></i><span class="fall-mark"></span></div></div>
+    </div>
+    <div class="skills" id="skillsA"></div>
+    <div class="hud-actions">
+      <button class="btn small" id="takeoverA">接管 (T)</button>
+      <button class="btn small ghost" id="restoreA" hidden>交还 AI</button>
+      <span class="dmg-readout" id="dmgA"></span>
+    </div>
+  </section>
+
+  <section class="hud hud-right" id="hudB" data-side="B">
+    <div class="hud-head">
+      <span class="side-tag">右位 · ququ:right</span>
+      <span class="ctrl-tag" id="ctrlB">AI</span>
+    </div>
+    <div class="name-row">
+      <h2 id="nameB">玄青刺客</h2>
+      <span class="variant" id="variantB">轻量 · 闪袭型</span>
+    </div>
+    <div class="bar hp right"><i id="hpB"></i><b id="hpTextB">100</b></div>
+    <div class="meters">
+      <div class="meter"><label>体力</label><div class="bar stamina right"><i id="stB"></i></div></div>
+      <div class="meter"><label>架势</label><div class="bar balance right"><i id="balB"></i><span class="fall-mark"></span></div></div>
+    </div>
+    <div class="skills" id="skillsB"></div>
+    <div class="hud-actions">
+      <button class="btn small" id="takeoverB">接管</button>
+      <button class="btn small ghost" id="restoreB" hidden>交还 AI</button>
+      <span class="dmg-readout" id="dmgB"></span>
+    </div>
+  </section>
+
+  <!-- 中央提示 -->
+  <div class="center" id="centerLayer">
+    <div class="countdown" id="countdown"></div>
+    <div class="banner" id="banner">
+      <div class="banner-seal">胜</div>
+      <div class="banner-text">
+        <h3 id="bannerTitle">赤砂将军 胜</h3>
+        <p id="bannerReason">对手翻倒</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- 左下：操作提示 -->
+  <aside class="keys" id="keysHint">
+    <div class="keys-title">键盘</div>
+    <div class="key-row"><span class="kbd">W A S D</span><span>走位（相对镜头）</span></div>
+    <div class="key-row"><span class="kbd">Shift</span><span>冲刺（耗体力）</span></div>
+    <div class="key-row"><span class="kbd">1 2 3 4</span><span>顶牛 / 冲撞 / 甩鞭 / 振翅</span></div>
+    <div class="key-row"><span class="kbd">T</span><span>接管左侧 · 再按交还</span></div>
+    <div class="key-row"><span class="kbd">V</span><span>镜头跟随 / 自由</span></div>
+    <div class="key-row"><span class="kbd">拖拽 / 滚轮</span><span>旋转 / 缩放</span></div>
+  </aside>
+
+  <!-- 右下：API 面板 -->
+  <aside class="api-panel" id="apiPanel">
+    <div class="api-head">
+      <div class="api-title"><span class="led" id="led"></span>AGENT 接口</div>
+      <div class="api-links">
+        <a href="/api/v1/meta" target="_blank" rel="noreferrer">/meta</a>
+        <a href="/api/v1/state" target="_blank" rel="noreferrer">/state</a>
+        <a href="/api/v1/arena" target="_blank" rel="noreferrer">/arena</a>
+        <a href="/api/v1/fighters/A/observation" target="_blank" rel="noreferrer">/observation</a>
+      </div>
+    </div>
+    <div class="api-status">
+      <span id="apiStatus">连接中…</span>
+      <span class="ws-url">ws://127.0.0.1:8787/ws</span>
+    </div>
+    <div class="api-tabs">
+      <button class="tab active" data-tab="obs">观测</button>
+      <button class="tab" data-tab="events">事件</button>
+      <button class="tab" data-tab="curl">调用示例</button>
+    </div>
+    <pre class="api-json" id="apiJson">…</pre>
+    <div class="api-foot">
+      <button class="btn small" id="copyBtn">复制 curl</button>
+      <button class="btn small ghost" id="pauseBtn">暂停对局</button>
+    </div>
+  </aside>
+
+  <!-- 首次进入提示 -->
+  <div class="splash" id="splash">
+    <div class="splash-inner">
+      <div class="splash-seal">斗</div>
+      <h1>赛博斗蛐蛐</h1>
+      <p>3D 蛐蛐罐 · 可编程对局。两端蛐蛐默认由 AI 操控，按 <b>T</b> 接管左侧亲自下场，或直接调用 HTTP / WebSocket API 让 agent 来斗。</p>
+      <div class="splash-actions">
+        <button class="btn primary" id="startApi">观看 AI 对战</button>
+        <button class="btn" id="startPlay">接管左侧上场</button>
+      </div>
+      <p class="splash-hint">全部模型与贴图由本地生成，零外部请求。</p>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+</div>
+<script type="module" src="/js/main.js?v=2"></script>
+</body>
+</html>

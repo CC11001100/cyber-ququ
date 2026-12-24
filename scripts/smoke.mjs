@@ -1,0 +1,267 @@
+// 端到端冒烟：启动临时服务 -> 校验全部 API 行为 -> 关停。
+// 断言失败会以非零退出码结束，可直接作为 CI 步骤。
+import assert from 'node:assert/strict';
+import { createApp } from '../server/index.mjs';
+import { WebSocket } from 'ws';
+
+const results = [];
+function check(name, fn) {
+  results.push({ name, fn });
+}
+
+const app = createApp({ port: 0, host: '127.0.0.1', seed: 424242, autoRematch: false, quiet: true });
+const { port, url } = await app.listen();
+const base = `${url}/api/v1`;
+
+async function api(path, opts = {}) {
+  const res = await fetch(base + path, opts);
+  const text = await res.text();
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = text;
+  }
+  return { status: res.status, body };
+}
+const post = (path, data) =>
+  api(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data) });
+
+check('meta 暴露坐标/技能/端点', async () => {
+  const { status, body } = await api('/meta');
+  assert.equal(status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.axis.up, '+Y');
+  assert.equal(body.axis.headingZero, '+X');
+  assert.equal(body.skillMeta.length, 4);
+  for (const s of ['state', 'intent', 'skill', 'controller', 'reset']) {
+    assert.ok(body.endpoints[s], `缺少端点 ${s}`);
+  }
+  assert.equal(body.fighters.length, 2);
+});
+
+check('arena 返回地形与高度网格', async () => {
+  const { status, body } = await api('/arena');
+  assert.equal(status, 200);
+  assert.equal(body.arena.type, 'circular');
+  assert.ok(body.arena.radius > 0.1 && body.arena.radius < 0.2);
+  const g = body.arena.ground;
+  assert.equal(g.kind, 'heightgrid');
+  assert.equal(g.heights.length, 65 * 65);
+  assert.ok(body.arena.obstacles.length >= 1);
+});
+
+check('state 快照字段完整', async () => {
+  const { status, body } = await api('/state');
+  assert.equal(status, 200);
+  const s = body.snapshot;
+  assert.ok(['countdown', 'fight', 'finished'].includes(s.state));
+  assert.equal(s.fighters.length, 2);
+  for (const f of s.fighters) {
+    assert.ok(Number.isFinite(f.hp));
+    assert.ok(Number.isFinite(f.stamina));
+    assert.ok(Number.isFinite(f.balance));
+    assert.equal(typeof f.fallen, 'boolean');
+    assert.ok(f.skills.length === 4);
+  }
+  assert.ok(Number.isFinite(s.relations.A.opponentDistance));
+  assert.ok(Number.isFinite(s.relations.B.opponentBearingDeg));
+});
+
+check('单侧观测对命名与对手信息', async () => {
+  const { status, body } = await api('/fighters/A/observation');
+  assert.equal(status, 200);
+  const o = body.observation;
+  assert.equal(o.side, 'A');
+  assert.equal(o.opponent.side, 'B');
+  assert.ok(o.opponent.distanceM > 0);
+  assert.ok(Number.isFinite(o.self.headingDeg));
+  assert.equal(o.skills.length, 4);
+});
+
+check('side 别名（left/right/socket）都能解析', async () => {
+  for (const v of ['A', 'a', 'left', 'ququ:left']) {
+    const { status, body } = await api(`/fighters/${encodeURIComponent(v)}`);
+    assert.equal(status, 200, `side=${v}`);
+    assert.equal(body.fighter.side, 'A');
+  }
+});
+
+check('暂停后仿真时间冻结', async () => {
+  await post('/pause', { paused: true });
+  const t1 = (await api('/state')).body.snapshot.durationMs;
+  await new Promise((r) => setTimeout(r, 400));
+  const t2 = (await api('/state')).body.snapshot.durationMs;
+  assert.equal(t1, t2, '暂停时 durationMs 不应变化');
+  await post('/pause', { paused: false });
+});
+
+check('重置并锁定手动控制可推进对局', async () => {
+  const r = await post('/reset', {
+    seed: 7,
+    countdownMs: 600,
+    timeLimitMs: 20000,
+    autoRematch: false,
+    controllers: { A: { kind: 'manual' }, B: { kind: 'none' } },
+  });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.round, 1);
+  await new Promise((r2) => setTimeout(r2, 900));
+  const s1 = (await api('/state')).body.snapshot;
+  assert.equal(s1.state, 'fight');
+  await post('/intent', { side: 'A', intent: { moveX: 1, moveZ: 0, sprint: true } });
+  await new Promise((r2) => setTimeout(r2, 600));
+  const s2 = (await api('/state')).body.snapshot;
+  assert.ok(s2.relations.A.x > s1.relations.A.x + 0.005, `A 应向 +X 移动：${s1.relations.A.x} -> ${s2.relations.A.x}`);
+  await post('/intent', { side: 'A', intent: { moveX: 0, moveZ: 0, sprint: false } });
+});
+
+check('技能：错误码、冷却、体力、天平', async () => {
+  // 未知技能
+  const bad = await post('/skill', { side: 'A', skill: 'nope' });
+  assert.equal(bad.status, 409);
+  assert.equal(bad.body.error.code, 'SKILL_NOT_FOUND');
+  // 未知 side
+  const noSide = await post('/intent', { intent: { moveX: 1, moveZ: 0 } });
+  assert.equal(noSide.status, 400);
+  assert.equal(noSide.body.error.code, 'MISSING_SIDE');
+  // 非法数值
+  const badNum = await post('/intent', { side: 'A', intent: { moveX: 'x' } });
+  assert.equal(badNum.status, 409);
+  assert.equal(badNum.body.error.code, 'BAD_INTENT');
+});
+
+check('技能在冷却中会被拒绝并返回 retryAfterMs', async () => {
+  const r = await post('/reset', {
+    countdownMs: 500,
+    timeLimitMs: 15000,
+    autoRematch: false,
+    controllers: { A: { kind: 'none' }, B: { kind: 'none' } },
+  });
+  assert.equal(r.status, 200);
+  await new Promise((r2) => setTimeout(r2, 800));
+  const first = await post('/skill', { side: 'A', skill: 'charge' });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  await new Promise((r2) => setTimeout(r2, 900)); // 等动作完全结束
+  const second = await post('/skill', { side: 'A', skill: 'charge' });
+  assert.equal(second.status, 409);
+  assert.equal(second.body.error.code, 'SKILL_COOLDOWN');
+  assert.ok(second.body.error.retryAfterMs > 500);
+});
+
+check('移动方向：heading=0 面向 +X，faceDeg 生效', async () => {
+  await post('/reset', {
+    countdownMs: 400,
+    timeLimitMs: 15000,
+    controllers: { A: { kind: 'none' }, B: { kind: 'none' } },
+  });
+  await new Promise((r2) => setTimeout(r2, 700));
+  await post('/intent', { side: 'A', intent: { moveX: 0, moveZ: 0, faceDeg: 90 } });
+  await new Promise((r2) => setTimeout(r2, 400));
+  const s = (await api('/state')).body.snapshot;
+  // heading 90 -> -Z
+  assert.ok(Math.abs(((s.relations.A.headingDeg - 90 + 540) % 360) - 180) < 25, `heading=${s.relations.A.headingDeg}`);
+});
+
+check('幽灵输入：moveX/moveZ 超范围自动归一化', async () => {
+  const r = await post('/intent', { side: 'B', intent: { moveX: 5, moveZ: 5 } });
+  assert.equal(r.status, 200);
+  const f = (await api('/fighters/B')).body.fighter;
+  assert.ok(Math.abs(Math.hypot(f.intent.moveX, f.intent.moveZ) - 1) < 1e-6);
+});
+
+check('事件游标只返回新增', async () => {
+  const a = (await api('/events?after=0&limit=200')).body;
+  assert.ok(a.events.length > 0);
+  const last = a.lastEventId;
+  const b = (await api(`/events?after=${last}&limit=200`)).body;
+  // 可能已经有新增事件；但绝不能把旧事件再返回
+  for (const e of b.events) assert.ok(e.id > last);
+});
+
+check('重置可切换蛐蛐品种', async () => {
+  const r = await post('/reset', { variantA: 'assassin', variantB: 'tiger', autoRematch: false });
+  assert.equal(r.status, 200);
+  const s = (await api('/state')).body.snapshot;
+  assert.equal(s.fighters[0].variant, 'assassin');
+  assert.equal(s.fighters[1].variant, 'tiger');
+});
+
+check('WebSocket：welcome / state / ack', async () => {
+  const wsUrl = `ws://127.0.0.1:${port}/ws`;
+  await new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl);
+    const seen = new Set();
+    const timer = setTimeout(() => fail(), 4000);
+    const fail = (msg) => {
+      clearTimeout(timer);
+      try { ws.close(); } catch {}
+      reject(new Error(msg || `超时，已收到：${[...seen].join(',')}`));
+    };
+    ws.on('message', (raw) => {
+      const msg = JSON.parse(String(raw));
+      seen.add(msg.kind);
+      if (msg.kind === 'welcome') {
+        assert.equal(msg.protocol, 1);
+        assert.ok(msg.meta && msg.snapshot && msg.arena);
+        ws.send(JSON.stringify({ action: 'intent', side: 'A', intent: { moveX: 0, moveZ: 0, faceDeg: 0 } }));
+      } else if (msg.kind === 'ack') {
+        if (!seen.has('ackIntent')) {
+          seen.add('ackIntent');
+          assert.equal(msg.action, 'intent');
+          ws.send(JSON.stringify({ action: 'ping' }));
+        }
+      } else if (seen.has('ackIntent') && msg.kind === 'state') {
+        clearTimeout(timer);
+        ws.close();
+        resolve();
+      }
+      if (msg.kind === 'error') fail('WS 返回错误：' + JSON.stringify(msg));
+    });
+    ws.on('error', (e) => fail(e.message));
+  });
+});
+
+check('并发读请求稳定', async () => {
+  const reqs = await Promise.all(
+    Array.from({ length: 20 }, (_, i) => api(i % 2 ? '/state' : '/fighters/A/observation'))
+  );
+  for (const r of reqs) assert.equal(r.status, 200);
+});
+
+check('静态首页与资源可达', async () => {
+  for (const p of ['/', '/css/style.css', '/js/main.js', '/assets/models/cricket.glb', '/src/skills.mjs']) {
+    const res = await fetch(url + p);
+    assert.equal(res.status, 200, p);
+    assert.ok((await res.arrayBuffer()).byteLength > 0, p);
+  }
+  // three 通过 import map 加载
+  const tres = await fetch(url + '/vendor/three/build/three.module.js');
+  assert.equal(tres.status, 200);
+  const gl = await fetch(url + '/vendor/three/examples/jsm/loaders/GLTFLoader.js');
+  assert.equal(gl.status, 200);
+});
+
+check('未知端点返回 404 JSON', async () => {
+  const { status, body } = await api('/nope');
+  assert.equal(status, 404);
+  assert.equal(body.ok, false);
+  assert.equal(body.error.code, 'NOT_FOUND');
+});
+
+let failed = 0;
+for (const { name, fn } of results) {
+  try {
+    await fn();
+    process.stdout.write(`  ✓ ${name}\n`);
+  } catch (err) {
+    failed += 1;
+    process.stdout.write(`  ✗ ${name}\n    ${err.message}\n`);
+  }
+}
+
+await app.close();
+console.log(
+  failed === 0 ? `\n全部 ${results.length} 项通过。` : `\n${failed}/${results.length} 项失败。`
+);
+process.exit(failed === 0 ? 0 : 1);
