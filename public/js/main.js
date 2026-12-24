@@ -125,6 +125,15 @@ function onReset(msg) {
 
 function onState(snap) {
   snapshot = snap;
+  // 外部通过 API 把某一侧设为 manual 时，前端也要知道"哪只是我的"，
+// 否则按键会被 !manualSide 拦掉（这是纯 UI 层的所有权，不影响服务端逻辑）
+  if (!manualSide) {
+    const mine = snap.fighters.find((f) => f.controller?.kind === 'manual');
+    if (mine) {
+      manualSide = mine.side;
+      hud.setManual(manualSide);
+    }
+  }
   if (!ready) ensureFighters();
   hud.applySnapshot(snap, manualSide);
   if (ready && arenaDesc && cameraMode === 'follow') updateCamera(0.016);
@@ -150,6 +159,7 @@ function ensureFighters() {
     rig.flash = 0;
     rig.wingSpread = 0;
     rig.wingFan = 0;
+    rig.wingPhase = 0;
     rig.legPhase = 0;
     rig.speed01 = 0;
     rig.action = null;
@@ -202,22 +212,29 @@ function updateVisuals(dt) {
     animateLegs(rig.meshes, rig.legPhase, rig.speed01, f.fallen);
     animateAntennae(rig.meshes, now, 0.6 + (1 - f.hpPct / 100) * 1.6);
 
+    // 本地事件驱动的动作（比 30Hz 快照更及时），1.2s 后过期
+    if (rig.action && performance.now() - (rig.action.at || 0) > 1200) rig.action = null;
+    const actionId = f.action?.id || rig.action?.id || null;
+
     let spreadTarget = 0;        // 静止收拢贴背
     let fanTarget = 0;
-    if (f.action?.id === 'guard') {
+    if (actionId === 'guard') {
       spreadTarget = 1;          // 振翅威吓：全开
       fanTarget = 1;
     }
     if (f.fallen) spreadTarget = 0.45;   // 翻倒：半开露腹侧
-    rig.wingSpread += (spreadTarget - rig.wingSpread) * Math.min(1, dt * 9);
+    rig.wingSpread += (spreadTarget - rig.wingSpread) * Math.min(1, dt * 11);
     rig.wingFan += (fanTarget - rig.wingFan) * Math.min(1, dt * 5);
-    setWingSpread(rig.meshes, rig.wingSpread, rig.wingFan, rig.pivotGroups);
+    // 振翅时叠加高频颤动（约 14Hz），幅度随张开程度增长 —— 这是"振翅威吓"的关键观感
+    const flutter = rig.wingSpread * Math.sin(rig.wingPhase) * 0.11;
+    rig.wingPhase += dt * 2 * Math.PI * 14;
+    setWingSpread(rig.meshes, rig.wingSpread, rig.wingFan + flutter, rig.pivotGroups);
 
     let pitchTarget = 0;
-    if (f.action?.id === 'charge') {
+    if (actionId === 'charge' && f.action) {
       pitchTarget = f.action.phase === 'windup' ? -0.2 : 0.28;
     }
-    if (f.action?.id === 'guard') pitchTarget = -0.07;
+    if (actionId === 'guard') pitchTarget = -0.07;
     rig.fallenPose += ((f.fallen ? 1 : 0) - rig.fallenPose) * Math.min(1, dt * 4.5);
     rig.pitch += (pitchTarget - rig.pitch) * Math.min(1, dt * 12);
     rig.pitchGroup.rotation.x = rig.pitch + rig.fallenPose * Math.PI * 0.5;
@@ -335,7 +352,7 @@ function onEvent(evt) {
     case 'skill_start': {
       const rig = fighters[p.side];
       if (!rig) break;
-      rig.action = { id: p.skill.id };
+      rig.action = { id: p.skill.id, at: performance.now() };
       const id = p.skill.id;
       if (id === 'guard') sfx.guard();
       else if (id === 'charge') sfx.dash();

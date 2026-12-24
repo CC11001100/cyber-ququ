@@ -170,6 +170,20 @@ check('幽灵输入：moveX/moveZ 超范围自动归一化', async () => {
   assert.ok(Math.abs(Math.hypot(f.intent.moveX, f.intent.moveZ) - 1) < 1e-6);
 });
 
+check('手动操控的蛐蛐不会自动出招（避免抢走玩家动作）', async () => {
+  await post('/reset', { seed: 11, countdownMs: 400, timeLimitMs: 20000, autoRematch: false, controllers: { A: { kind: 'manual' }, B: { kind: 'none' } } });
+  await new Promise((r) => setTimeout(r, 900));
+  // 把 A 贴到 B 身上（自动攻击的触发距离），但只给 autoAttack=true 的 intent
+  await post('/intent', { side: 'A', intent: { moveX: 1, moveZ: 0, autoAttack: true } });
+  await new Promise((r) => setTimeout(r, 2000));
+  const events = (await api('/events?after=0&limit=200')).body.events;
+  const autoSkills = events.filter((e) => e.type === 'skill_start' && e.payload.side === 'A');
+  assert.equal(autoSkills.length, 0, `手动操控不应自动出招，但出现了 ${autoSkills.length} 次：${JSON.stringify(autoSkills[0]?.payload)}`);
+  // 对照：手动主动出招仍然可以成功
+  const cast = await post('/skill', { side: 'A', skill: 'bump' });
+  assert.equal(cast.status, 200, JSON.stringify(cast.body));
+});
+
 check('事件游标只返回新增', async () => {
   const a = (await api('/events?after=0&limit=200')).body;
   assert.ok(a.events.length > 0);

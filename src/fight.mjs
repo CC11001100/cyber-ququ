@@ -539,6 +539,9 @@ export class Fight {
   }
 
   maybeAutoAttack(f) {
+    // 手动操控的蛐蛐不自动出招：否则玩家想按技能时会被自动"顶牛"抢走动作
+    // （f.controller.kind === 'manual' 时由玩家全权决定出手时机）
+    if (f.controller?.kind === 'manual') return;
     if (!f.intent.autoAttack || f.action) return;
     const foe = this.other(f.side);
     if (foe.fallen) return;

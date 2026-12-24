@@ -314,12 +314,14 @@ export function setWingSpread(meshes, spread01, fan = 0, pivotGroups = null) {
   const HL = l.userData.home;
   const HR = r.userData.home;
   // 张开 = 绕 X 轴向上翻开，同时向外抬高一点点（幅度受翅长限制，0.55 已是极限）
-  l.rotation.z = HL.rotZ - s * 0.34;
-  r.rotation.z = HR.rotZ + s * 0.34;
+  // 张开 = 绕翅根向上外翻（幅度受翅根枢轴限制，超过 0.4 就会从背上掀飞）
+  l.rotation.z = HL.rotZ - s * 0.40;
+  r.rotation.z = HR.rotZ + s * 0.40;
   l.rotation.x = HL.rotX + fan * 0.16;
   r.rotation.x = HR.rotX - fan * 0.16;
-  l.position.y = HL.py + s * 0.0012;
-  r.position.y = HR.py + s * 0.0012;
+  // 张开时翅根略向体侧收，避免翅盖离开身体
+  l.position.y = HL.py + s * 0.0008;
+  r.position.y = HR.py + s * 0.0008;
 }
 
 /** 走路：六条腿按相位交替摆动 */
