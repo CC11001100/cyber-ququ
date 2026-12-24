@@ -163,8 +163,8 @@ function buildWall(arena) {
   const pos = innerGeo.attributes.position;
   const colors = [];
   const cBtm = new THREE.Color('#120c07');
-  const cMid = new THREE.Color('#31210f');
-  const cRim = new THREE.Color('#4a331c');
+  const cMid = new THREE.Color('#3d2a15');
+  const cRim = new THREE.Color('#7a5630');
   const c = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
     const y = pos.getY(i);
@@ -176,10 +176,9 @@ function buildWall(arena) {
   innerGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   const innerMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.6,
-    metalness: 0.2,
+    roughness: 0.55,
+    metalness: 0.18,
     side: THREE.BackSide,
-    transparent: false,
   });
   const inner = new THREE.Mesh(innerGeo, innerMat);
   inner.position.y = H / 2;
