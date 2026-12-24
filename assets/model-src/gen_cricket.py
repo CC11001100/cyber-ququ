@@ -20,6 +20,30 @@ def midpoint(p, q, t=0.5):
 
 def f(v): return f"{v:.2f}".rstrip('0').rstrip('.')
 
+def ring_shield(w, h, cz, n=24, cy=0.0, flat=0.0, ridge=0.0):
+    """盾形截面（用在前胸背板/翅盖这类"装甲板"上）。
+
+    flat: 把截面顶部压平（0 = 纯椭圆；越大越接近平顶，但仍是连续曲面）
+    ridge: 侧缘处加一道棱（0 = 无；越大越锐）
+
+    实现要点：不能用 min(abs(cos), lim) —— 那会把圆截断成"方盒子"。
+    正确做法是对 cos 的幅值做平滑衰减：cos -> cos * (1-flat*(1-|cos|))
+    这样顶部被压低但仍连续。
+    """
+    pts = []
+    for i in range(n):
+        th = 2 * math.pi * i / n
+        c = math.cos(th)
+        s_ = math.sin(th)
+        # 平滑衰减顶部：|c| 越大衰减越多
+        if flat > 0:
+            c = c * (1.0 - flat * (1.0 - abs(c)))
+        # 侧缘棱：|s| 接近 1 的区域向内收一点，形成折面感
+        if ridge > 0:
+            s_ = s_ * (1.0 - ridge * abs(s_) ** 6)
+        pts.append((-(cz + h * c), -(cy + w * s_)))
+    return pts
+
 def ring(w, h, cz, n=24, cy=0.0):
     """sculta loft 环：rings live in XY, lofted along +Z, then rot(0,90,0) maps Z->X.
     rot(0,90,0): (px,py,pz) -> (pz, py, -px). So px -> -Z, py -> Y."""
@@ -33,11 +57,11 @@ def ring(w, h, cz, n=24, cy=0.0):
         pts.append((px, py))
     return pts
 
-def loft_stations(stations, n=24, cy=0.0):
-    """stations: list of (x, w, h, cz). Returns the loft(...) expression body."""
+def loft_stations(stations, n=24, cy=0.0, flat=0.0, ridge=0.0):
+    """stations: list of (x, w, h, cz)。flat/ridge>0 时用盾形截面。"""
     parts = []
     for (x,w,h,cz) in stations:
-        pts = ring(w,h,cz,n,cy)
+        pts = ring_shield(w,h,cz,n,cy,flat,ridge) if (flat > 0 or ridge > 0) else ring(w,h,cz,n,cy)
         parts.append("(" + f(x) + ", [" + ", ".join(f"({f(a)}, {f(b)})" for a,b in pts) + "])")
     return "loft([" + ",\n    ".join(parts) + "])"
 
@@ -175,7 +199,8 @@ pron_st = [
  (9.2, 3.44, 3.00, 5.42)
 ]
 pron_st = [(bx(x), bw(w), bh(h), cz) for (x, w, h, cz) in pron_st]
-pron = loft_stations(pron_st, 22) + " | smooth(40)" + matop("pron")
+# 前胸背板是蛐蛐最标志性的轮廓：平顶 + 侧缘棱（saddle 状）
+pron = loft_stations(pron_st, 26, flat=0.30, ridge=0.10) + " | smooth(38)" + matop("pron")
 
 # ---------- head ----------
 head_st_raw = [
