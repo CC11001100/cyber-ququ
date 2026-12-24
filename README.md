@@ -272,7 +272,7 @@ scripts/render.js  Playwright 截图自检
 ```bash
 npm test                # 冒烟（21 项）+ 平衡性回归
 node scripts/render.js /tmp        # 需要先 npm start；截图并检查页面错误
-npm run anim                       # 动画自检：验证腿在动、三角步态反相、技能姿态到位
+npm run anim                       # 动画/镜头自检（14 项）：腿在动、三角步态反相、技能姿态、镜头可读性
 ```
 
 `npm run anim` 专门拦「静默失效」——部件改名后动画找不到目标、或某姿态值恒为 0

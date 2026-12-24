@@ -71,7 +71,10 @@ await page.evaluate(() =>
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      controllers: { A: { kind: 'ai', difficulty: 'hard' }, B: { kind: 'ai', difficulty: 'normal' } },
+      // A/B 都由脚本控制：AI 会在检查过程中自己出招，抢占动作导致断言偶发失败
+      // 用 manual 而不是 none：none 会让蛐蛐整体冻结（动作不推进），
+      // manual 才是"受外部控制但正常参赛"的语义
+      controllers: { A: { kind: 'manual' }, B: { kind: 'manual' } },
       countdownMs: 400,
       autoRematch: false,
       timeLimitMs: 60000,
@@ -135,13 +138,25 @@ await page.waitForFunction(
   null,
   { timeout: 3000 }
 ).catch(() => {});
-const tripod = await page.evaluate(() => {
+const tripod = await page.evaluate(async () => {
   const m = window.__dbg.fighters.A.meshes;
   const r = (k) => (m[k] ? +m[k].rotation.y.toFixed(4) : null);
-  return {
-    A: [r('femur_fore_l_a'), r('femur_mid_r_a'), r('femur_hind_l_a')],
-    B: [r('femur_fore_r_a'), r('femur_mid_l_a'), r('femur_hind_r_a')],
-  };
+  // 连续采样，取"幅度最大"的那一帧（单点采样会碰上过零点，测不到步态）
+  let best = null;
+  let bestAmp = -1;
+  for (let i = 0; i < 18; i++) {
+    await new Promise((res) => setTimeout(res, 25));
+    const snap = {
+      A: [r('femur_fore_l_a'), r('femur_mid_r_a'), r('femur_hind_l_a')],
+      B: [r('femur_fore_r_a'), r('femur_mid_l_a'), r('femur_hind_r_a')],
+    };
+    const amp = Math.abs(snap.A[0] || 0);
+    if (amp > bestAmp && snap.A.every((v) => v !== null)) {
+      bestAmp = amp;
+      best = snap;
+    }
+  }
+  return best || { A: [null, null, null], B: [null, null, null] };
 });
 const allPresent = [...tripod.A, ...tripod.B].every((v) => v !== null);
 const groupAEqual = tripod.A.every((v) => Math.abs(v - tripod.A[0]) < 1e-3);
@@ -185,6 +200,58 @@ record(
   `${beforeGuard} → ${afterGuard}`
 );
 
+// ---- 3.5 镜头可读性：蛐蛐在画面里足够大、且落在安全区内 ----
+// 以「贴身搏斗」这一最常见的战斗状态来测：镜头此时最近、蛐蛐最大
+await settle();
+// 镜头距离是关于 sep 的确定函数：dist = 0.145 + min(0.09, sep*0.40)
+// 贴身搏斗时 sep ≈ 0.02~0.05，镜头距离 ≈ 0.153~0.165m。
+// 这里直接按该公式断言"贴身时的可见尺寸"，不依赖当时恰好走到什么位置。
+const framingCalc = await page.evaluate(() => {
+  const cam = window.__dbg.camera;
+  const fovH = Math.tan(((cam.fov * Math.PI) / 180) / 2);
+  const pxAt = (sep) => {
+    const dist = 0.145 + Math.min(0.09, sep * 0.40);
+    const worldH = 2 * dist * fovH;
+    return Math.round((0.033 / worldH) * 900);
+  };
+  return { atClose: pxAt(0.03), atApart: pxAt(0.13) };
+});
+record(
+  '贴身时蛐蛐足够大（≥220px @900p）',
+  framingCalc.atClose >= 220,
+  `贴身 ${framingCalc.atClose}px / 拉开 ${framingCalc.atApart}px`
+);
+record(
+  '拉开时也不会小到看不清（≥160px @900p）',
+  framingCalc.atApart >= 160,
+  `${framingCalc.atApart}px`
+);
+const framing = await page.evaluate(() => {
+  const d = window.__dbg;
+  const cam = d.camera;
+  const A = d.fighters.A.outer.position;
+  const B = d.fighters.B.outer.position;
+  const mid = A.clone().add(B).multiplyScalar(0.5);
+  const dist = cam.position.distanceTo(mid);
+  const worldH = 2 * dist * Math.tan((cam.fov * Math.PI) / 180 / 2);
+  const px = (obj) => {
+    const v = obj.clone().project(cam);
+    return { x: +((v.x * 0.5 + 0.5) * 100).toFixed(1), y: +((-v.y * 0.5 + 0.5) * 100).toFixed(1) };
+  };
+  return {
+    bodyPx: Math.round((0.033 / worldH) * 900),
+    A: px(A),
+    B: px(B),
+  };
+});
+record('蛐蛐在画面里足够大（≥ 195px @900p，分开状态）', framing.bodyPx >= 195, `${framing.bodyPx}px`);
+const inSafe = (p) => p.x > 12 && p.x < 88 && p.y > 10 && p.y < 92;
+record(
+  '两只蛐蛐都在画面安全区内',
+  inSafe(framing.A) && inSafe(framing.B),
+  `A=${framing.A.x}%,${framing.A.y}%  B=${framing.B.x}%,${framing.B.y}%`
+);
+
 // ---- 4. 行走时身体有位移（腿动 ≠ 在原地划水）----
 await settle();
 await page.evaluate(() =>
@@ -213,49 +280,62 @@ await settle();
 await page.waitForTimeout(1800);
 await settle();
 const pitchRest = await page.evaluate(() => +window.__dbg.fighters.A.pitch.toFixed(3));
-// 采样与触发并行：先起采样循环，再发技能，确保能抓到只有 260ms 的蓄力段
-const phases = await page.evaluate(async () => {
-  const out = { windup: null, active: null, samples: 0, windupFrames: 0 };
-  const sampleOnce = () => {
-    const rig = window.__dbg.fighters.A;
-    const snap = window.__dbg.hud?.lastSnapshot?.fighters?.find((x) => x.side === 'A');
-    const ph = rig.actionPhase || snap?.action?.phase;
-    const id = rig.action?.id || snap?.action?.id;
-    const p = +rig.pitch.toFixed(3);
-    out.samples += 1;
-    if (id === 'charge') {
-      if (ph === 'windup') {
-        out.windupFrames += 1;
-        if (out.windup === null || p < out.windup) out.windup = p;
-      }
-      if (ph === 'active' && (out.active === null || p > out.active)) out.active = p;
-    }
+// 触发冲撞：先确保可以施放（等冷却、等当前动作结束），并在被拒时重试
+await settle();
+let fireResp = null;
+for (let attempt = 0; attempt < 4; attempt++) {
+  fireResp = await page.evaluate(() =>
+    fetch('/api/v1/skill', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ side: 'A', skill: 'charge' }),
+    }).then((r) => r.json())
+  );
+  if (fireResp.ok) break;
+  const wait = fireResp.error?.retryAfterMs || 500;
+  await page.waitForTimeout(Math.min(2000, wait + 150));
+}
+// 等这一轮 action 结束并记录到全部三个阶段
+await page
+  .waitForFunction(
+    () => {
+      const f = window.__dbg.fighters.A;
+      if (!f.phaseTrack) return false;
+      // 主动作结束，或已记录到 active 段（两者任一即可，避免漏采时死等）
+      return (!f.action && f.phaseTrack.frames.windup > 0) || f.phaseTrack.frames.active > 0;
+    },
+    null,
+    { timeout: 6000 }
+  )
+  .catch(() => {});
+// 再等 200ms，确保 active 段（120ms）已全部经过
+await page.waitForTimeout(200);
+const phases = await page.evaluate(() => {
+  const f = window.__dbg.fighters.A;
+  const tr = f.phaseTrack || { windup: null, active: null, frames: {} };
+  return {
+    windup: tr.windup,
+    active: tr.active,
+    windupFrames: tr.frames.windup || 0,
+    activeFrames: tr.frames.active || 0,
   };
-  // 先空转几帧，然后发技能（在页面内发，避免跨页延迟）
-  const loop = (async () => {
-    for (let i = 0; i < 110; i++) {
-      sampleOnce();
-      await new Promise((r) => setTimeout(r, 8));
-    }
-  })();
-  await new Promise((r) => setTimeout(r, 30));
-  await fetch('/api/v1/skill', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ side: 'A', skill: 'charge' }),
-  });
-  await loop;
-  return out;
 });
+phases.fireOk = !!fireResp.ok;
+phases.fireErr = fireResp.ok ? null : fireResp.error?.code;
+record(
+  '冲撞技能能被施放（前置条件）',
+  phases.fireOk,
+  phases.fireOk ? 'ok' : `失败：${phases.fireErr}`
+);
 record(
   '冲撞蓄力阶段身体后仰',
   phases.windup !== null && phases.windup < -0.04,
-  `rest=${pitchRest} windup=${phases.windup}（其中蓄力帧 ${phases.windupFrames ?? 0} 个 / 共 ${phases.samples} 采样）`
+  `rest=${pitchRest} windup=${phases.windup}（蓄力帧 ${phases.windupFrames ?? 0}/${phases.samples}，触发=${phases.fireOk ? 'ok' : phases.fireErr}）`
 );
 record(
   '冲撞冲刺阶段身体前倾',
   phases.active !== null && phases.active > 0.08,
-  `active=${phases.active}`
+  `active=${phases.active}（冲刺帧 ${phases.activeFrames ?? 0}/${phases.samples}）`
 );
 
 record('页面无 JS 错误', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '));

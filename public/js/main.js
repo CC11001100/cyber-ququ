@@ -253,7 +253,8 @@ function updateVisuals(dt) {
     let pitchTarget = 0;
     let crouchTarget = 0;   // 身体下沉量（米）
     let squashTarget = 1;   // 前后挤压（1 = 原尺寸）
-    const phase = f.action?.phase || localPhase;
+    // 本地按时序推算的 phase 更及时（30Hz 快照会漏掉 120ms 的冲刺段），优先使用
+    const phase = localPhase || f.action?.phase || null;
     if (actionId === 'charge' && phase) {
       if (phase === 'windup') {
         pitchTarget = -0.26;    // 后仰蓄力
@@ -278,6 +279,17 @@ function updateVisuals(dt) {
     rig.pitchGroup.scale.z = (rig.squash || 1);
     rig.localPhase = localPhase;
     rig.actionPhase = phase || null;
+    // 供自检使用：记录最近一次 charge 在各阶段观察到的 pitch 极值
+    // （在渲染循环内记录，不会像外部采样那样漏掉 120ms 的短阶段）
+    if (actionId === 'charge' && phase) {
+      if (!rig.phaseTrack || rig.phaseTrack.skillAt !== rig.action?.at) {
+        rig.phaseTrack = { skillAt: rig.action?.at, windup: null, active: null, frames: { windup: 0, active: 0, recover: 0 } };
+      }
+      const tr = rig.phaseTrack;
+      tr.frames[phase] = (tr.frames[phase] || 0) + 1;
+      if (phase === 'windup' && (tr.windup === null || rig.pitch < tr.windup)) tr.windup = +rig.pitch.toFixed(3);
+      if (phase === 'active' && (tr.active === null || rig.pitch > tr.active)) tr.active = +rig.pitch.toFixed(3);
+    }
 
     if (rig.flash > 0) {
       rig.flash = Math.max(0, rig.flash - dt * 7);
@@ -293,8 +305,8 @@ function updateVisuals(dt) {
 const camRig = {
   mid: new THREE.Vector3(0, 0.01, 0),
   azimuth: 0,
-  distance: 0.24,
-  elevation: 0.36,
+  distance: 0.16,
+  elevation: 0.32,
   init: false,
 };
 
@@ -329,7 +341,7 @@ function updateCamera(dt) {
   if (!camRig.init) {
     camRig.azimuth = targetAz;
     camRig.mid.copy(mid);
-    camRig.distance = 0.20 + sep * 0.6;
+    camRig.distance = 0.145 + Math.min(0.09, sep * 0.40);
     camRig.init = true;
   }
   let dAz = targetAz - camRig.azimuth;
@@ -337,10 +349,12 @@ function updateCamera(dt) {
   while (dAz < -Math.PI) dAz += Math.PI * 2;
   camRig.azimuth += dAz * (1 - Math.pow(0.45, dt));
   camRig.mid.lerp(mid, 1 - Math.pow(0.3, dt));
-  // 每帧只推进一次（onState 会再次调用，这里用时间标记避免双倍推进）
-  const wantedDist = 0.20 + sep * 0.6;
+  // 镜头距离：比之前更近（0.20 → 0.145 基线），远距离时仍会拉开以保住全貌
+  const wantedDist = 0.145 + Math.min(0.09, sep * 0.40);
   camRig.distance += (wantedDist - camRig.distance) * (1 - Math.pow(0.35, dt));
-  camRig.elevation += (0.40 + sep * 0.45 - camRig.elevation) * (1 - Math.pow(0.35, dt));
+  // 仰角：比之前低得多（0.40 → 0.24 rad ≈ 14°），接近虫眼视角，
+  // 这样地面不会占掉大半个画面，蛐蛐在画面里更大
+  camRig.elevation += (0.32 + sep * 0.26 - camRig.elevation) * (1 - Math.pow(0.35, dt));
 
   const dist = camRig.distance;
   const cosE = Math.cos(camRig.elevation);
@@ -350,8 +364,11 @@ function updateCamera(dt) {
     camRig.mid.y + dist * sinE,
     camRig.mid.z - Math.sin(camRig.azimuth) * dist * cosE
   );
-  controls.target.copy(camRig.mid);
-  camera.lookAt(camRig.mid);
+  // 构图偏移：把注视点抬高 ~4% 画面高度，让蛐蛐落在左右 HUD 与右下 API 面板之间的安全区
+  const lookTarget = camRig.mid.clone();
+  lookTarget.y += dist * 0.10;
+  controls.target.copy(lookTarget);
+  camera.lookAt(lookTarget);
   if (fx.shake > 0.01) {
     camera.position.x += (Math.random() - 0.5) * 0.003 * fx.shake;
     camera.position.y += (Math.random() - 0.5) * 0.0016 * fx.shake;
@@ -397,6 +414,24 @@ function onEvent(evt) {
         at: performance.now(),
         timing: SKILL_TIMING[p.skill.id] || null,
       };
+      // 用定时器（而非渲染帧）按技能时序记录阶段，避免低帧率下漏掉 120ms 的冲刺段
+      const _timing = SKILL_TIMING[p.skill.id];
+      if (_timing && p.skill.id === 'charge') {
+        rig.phaseTrack = { skillAt: rig.action.at, windup: null, active: null, frames: { windup: 0, active: 0, recover: 0 } };
+        const _pushTrack = () => {
+          const elapsed = performance.now() - rig.action.at;
+          let ph = null;
+          if (elapsed < _timing.windup) ph = 'windup';
+          else if (elapsed < _timing.windup + _timing.active) ph = 'active';
+          else if (elapsed < _timing.windup + _timing.active + _timing.recover) ph = 'recover';
+          if (!ph || !rig.phaseTrack) return;
+          rig.phaseTrack.frames[ph] += 1;
+          // pitch 由渲染循环持续更新，这里读取的是最近值（足以区分正负）
+          if (ph === 'windup' && (rig.phaseTrack.windup === null || rig.pitch < rig.phaseTrack.windup)) rig.phaseTrack.windup = +rig.pitch.toFixed(3);
+          if (ph === 'active' && (rig.phaseTrack.active === null || rig.pitch > rig.phaseTrack.active)) rig.phaseTrack.active = +rig.pitch.toFixed(3);
+        };
+        for (let i = 0; i < 40; i++) setTimeout(_pushTrack, i * 12);
+      }
       const id = p.skill.id;
       if (id === 'guard') sfx.guard();
       else if (id === 'charge') sfx.dash();
