@@ -206,18 +206,81 @@ function buildRig(template, palette, scale) {
   shadow.position.y = 0.0004;
   shadow.renderOrder = -1;
   pitchGroup.add(shadow);
+
+  // 身份标识：头顶一枚队伍色"名牌"（sprite，始终朝向镜头），
+  // 比贴地环更可靠——不受俯视角度影响，也不会被身体挡住。
+  const badgeTex = makeBadgeTexture(palette.highlight || palette.accent || palette.body, palette.body);
+  const badgeMat = new THREE.SpriteMaterial({ map: badgeTex, transparent: true, depthTest: true, depthWrite: false });
+  const badge = new THREE.Sprite(badgeMat);
+  // Sprite 继承 outer 的 scale（= targetLength / template.lengthM），
+  // 因此这里要用"缩放前坐标系"的尺寸：目标世界尺寸 / scale。
+  badge.scale.setScalar(0.016 / scale);
+  // 高度：模型自身高度的一半 + 余量（用缩放前坐标，所以再除以 scale）
+  const _hModel = template.heightM;
+  badge.position.set(0, (_hModel * 0.55 + 0.0025) / scale, 0);
+  badge.renderOrder = 5;
+  outer.add(badge);
+  const identityRing = badge;
   const holder = new THREE.Object3D();
   pitchGroup.add(bodyGroup);
   outer.add(pitchGroup);
   // 整体缩放到目标体型
   outer.scale.setScalar(scale);
-  return { outer, pitchGroup, bodyGroup, model, meshes, template, scale, contactShadow: shadow, pivotGroups };
+  return { outer, pitchGroup, bodyGroup, model, meshes, template, scale, contactShadow: shadow, pivotGroups, identityRing };
 }
 
 /** 按蛐蛐的边长/宽/高比例，生成"体型缩放到 ~lengthM"的 rig */
 export function createCricketRig(template, palette, targetLengthM) {
   const scale = targetLengthM / template.lengthM;
   return buildRig(template, palette, scale);
+}
+
+const _badgeCache = new Map();
+function makeBadgeTexture(accentHex, bodyHex) {
+  const key = accentHex + '|' + bodyHex;
+  if (_badgeCache.has(key)) return _badgeCache.get(key);
+  const S = 128;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const ctx = cv.getContext('2d');
+  // 队伍色圆点 + 下缘小尖，像游戏里的单位标记
+  const c = new THREE.Color(accentHex);
+  const rgb = `rgb(${Math.round(c.r*255)},${Math.round(c.g*255)},${Math.round(c.b*255)})`;
+  ctx.clearRect(0, 0, S, S);
+  // 外描边（先画粗的深色环，再画亮色主体）
+  ctx.beginPath();
+  ctx.arc(S/2, S*0.38, S*0.30, 0, Math.PI*2);
+  ctx.fillStyle = 'rgba(24,16,10,0.92)';
+  ctx.fill();
+
+  // 主体圆点（队伍色）
+  ctx.beginPath();
+  ctx.arc(S/2, S*0.38, S*0.25, 0, Math.PI*2);
+  ctx.fillStyle = rgb;
+  ctx.fill();
+
+  // 高光：左上角一小团
+  const hg = ctx.createRadialGradient(S*0.42, S*0.28, 0, S*0.42, S*0.28, S*0.16);
+  hg.addColorStop(0, 'rgba(255,255,255,0.55)');
+  hg.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = hg;
+  ctx.beginPath();
+  ctx.arc(S*0.42, S*0.28, S*0.16, 0, Math.PI*2);
+  ctx.fill();
+  // 下缘小尖
+  ctx.beginPath();
+  ctx.moveTo(S*0.42, S*0.58);
+  ctx.lineTo(S*0.58, S*0.58);
+  ctx.lineTo(S*0.5, S*0.74);
+  ctx.closePath();
+  ctx.fillStyle = rgb;
+  ctx.globalAlpha = 0.92;
+  ctx.fill();
+  ctx.globalAlpha = 1;
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  _badgeCache.set(key, tex);
+  return tex;
 }
 
 let _contactTex = null;
