@@ -198,6 +198,48 @@ function buildRig(template, palette, scale) {
   }
   model.position.y = template.groundOffsetY;
   bodyGroup.add(model);
+
+  // 描边：给每个网格套一层"放大的背面壳"（经典 inverted-hull outline）。
+  // 目的：在游戏实际尺度（体长约 200px）下，让蛐蛐从暖色砂地上跳出来。
+  // 只渲染背面 + 纯色，不影响内部材质细节。
+  const outlineColor = new THREE.Color(palette.accent || palette.body).lerp(new THREE.Color('#000000'), 0.55);
+  const outlineMat = new THREE.MeshBasicMaterial({
+    color: outlineColor,
+    side: THREE.BackSide,
+    depthWrite: true,
+    transparent: false,
+  });
+  // 外扩量：世界单位。体长 33mm 下 0.35mm ≈ 1% 体长，足够形成 1~2 像素的描边
+  const OUTLINE_EXPAND = 0.00035;
+  const outlineParts = [];
+  // 只给"剪影相关"的部件做描边：躯干/头/翅/背板决定轮廓，
+  // 腿和触角太细（描边只会变成一团黑），跳过可省约 60% 的额外几何。
+  const OUTLINE_PARTS = /^(body|head|pronotum|neck|wing_|clypeus|abd_)/;
+  for (const part of template.parts) {
+    if (!OUTLINE_PARTS.test(part.name)) continue;
+    const base = part.geometry;
+    const g = base.clone();
+    // 沿顶点法线外扩固定距离（比统一缩放更稳定：对触角这类细长件也有效）
+    const pos = g.attributes.position;
+    const norm = g.attributes.normal;
+    if (pos && norm) {
+      const p = new THREE.Vector3();
+      const n = new THREE.Vector3();
+      for (let i = 0; i < pos.count; i++) {
+        p.fromBufferAttribute(pos, i);
+        n.fromBufferAttribute(norm, i);
+        p.addScaledVector(n, OUTLINE_EXPAND);
+        pos.setXYZ(i, p.x, p.y, p.z);
+      }
+      pos.needsUpdate = true;
+      g.computeBoundingSphere();
+    }
+    const og = new THREE.Mesh(g, outlineMat);
+    og.name = 'outline_' + part.name;
+    og.renderOrder = -1;
+    model.add(og);
+    outlineParts.push(og);
+  }
   // 接触阴影：贴在脚下的柔和椭圆
   const shadowTex = contactShadowTexture();
   const shadowMat = new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.55, depthWrite: false, color: 0x000000 });
