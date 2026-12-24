@@ -256,6 +256,27 @@ check('静态首页与资源可达', async () => {
   assert.equal(gl.status, 200);
 });
 
+check('模型部件命名完整（腿部动画依赖这些名字）', async () => {
+  const { body } = await api('/meta');
+  // 前端 animateLegs 按固定命名查找部件；GLB 改名会让腿静默失效（曾经发生过）
+  const g = await fetch(url + '/assets/models/cricket_tiger.glb');
+  const buf = Buffer.from(await g.arrayBuffer());
+  const jsonLen = buf.readUInt32LE(12);
+  const gltf = JSON.parse(buf.subarray(20, 20 + jsonLen).toString());
+  const names = new Set(gltf.nodes.map((n) => n.name));
+  const required = [];
+  for (const pos of ['fore', 'mid', 'hind']) {
+    for (const side of ['l', 'r']) {
+      for (const seg of ['a', 'b', 'c', 'd']) required.push(`femur_${pos}_${side}_${seg}`);
+      for (const seg of ['a', 'b', 'c']) required.push(`tibia_${pos}_${side}_${seg}`);
+      // 跗节在模型里是单段，不带 _a 后缀
+      required.push(`tarsus_${pos}_${side}`);
+    }
+  }
+  const missing = required.filter((n) => !names.has(n));
+  assert.equal(missing.length, 0, `GLB 缺少部件：${missing.slice(0, 6).join(', ')}`);
+});
+
 check('未知端点返回 404 JSON', async () => {
   const { status, body } = await api('/nope');
   assert.equal(status, 404);

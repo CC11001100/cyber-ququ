@@ -326,18 +326,49 @@ export function setWingSpread(meshes, spread01, fan = 0, pivotGroups = null) {
 
 /** 走路：六条腿按相位交替摆动 */
 export function animateLegs(meshes, t, speed01, fallen = false) {
-  const legs = ['fl_l', 'fl_r', 'ml_l', 'ml_r', 'hl_l', 'hl_r'];
-  const phases = [0, Math.PI, Math.PI * 0.6, Math.PI * 1.6, 0.35, Math.PI * 1.35];
+  // 真实昆虫是「三角步态」：{(前左, 中右, 后左), (前右, 中左, 后右)} 两组交替，
+  // 任何时刻都有三足着地。
+  //
+  // 重要约束：GLB 里所有部件都是 scene 根节点下的平级 mesh，没有"整条腿"的层级，
+  // 所以不能绕髋部整体旋转（会散架）。这里对每段做"同相位、按段递减幅度"的
+  // 微幅摆动，视觉上整条腿一起晃，而各段接缝不脱开。
+  const GROUPS = {
+    A: [['fore', 'l'], ['mid', 'r'], ['hind', 'l']],
+    B: [['fore', 'r'], ['mid', 'l'], ['hind', 'r']],
+  };
+  const SPEED = 13;                 // 步频（rad/s）
   const s = Math.max(0, Math.min(1, speed01));
-  const amp = s * 0.22;
-  for (let i = 0; i < legs.length; i++) {
-    const m = meshes[legs[i]];
-    if (!m) continue;
-    if (fallen) {
-      m.rotation.z = 0;
-      continue;
+  const sw = Math.sin(t * SPEED);
+  const lift = Math.max(0, Math.sin(t * SPEED));
+  // 每段幅度：股节带动整腿，胫/跗节递减（不超过阈值，否则段间断开）
+  const SEGS = [
+    ['femur', { a: 0.030, b: 0.026, c: 0.022, d: 0.018 }],
+    ['tibia', { a: 0.016, b: 0.013, c: 0.010 }],
+    ['tarsus', { '': 0.009 }],
+  ];
+
+  for (const [groupName, group] of Object.entries(GROUPS)) {
+    const phaseSign = groupName === 'A' ? 1 : -1;
+    for (const [pos, side] of group) {
+      // 不再按左右取反：左右同向、按"组"反相才是三角步态
+      const drive = phaseSign;
+      const active = 0.35 + 0.65 * s;          // 静止时也有轻微待机颤动
+      for (const [prefix, amps] of SEGS) {
+        for (const [seg, amp] of Object.entries(amps)) {
+          const m = meshes[`${prefix}_${pos}_${side}_${seg}`];
+          if (!m) continue;
+          if (!m.userData.__base) {
+            m.userData.__base = { p: m.position.clone(), r: m.rotation.clone() };
+          }
+          const b = m.userData.__base;
+          m.rotation.copy(b.r);
+          m.position.copy(b.p);
+          if (fallen) continue;
+          m.rotation.y += sw * drive * amp * active;
+          m.position.y += lift * drive * 0.0007 * active;
+        }
+      }
     }
-    m.rotation.z = Math.sin(t * 15 + phases[i]) * amp;
   }
 }
 
