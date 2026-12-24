@@ -3,15 +3,35 @@
 3D 蛐蛐罐 + 可编程对局的斗蛐蛐游戏。两只蛐蛐在青玉、琥珀、灰砂的罐底搏斗，
 **人类可以用键盘接管下场，也可以完全交给外部 agent 通过 HTTP / WebSocket API 操控**。
 
-- **3D 场景**：Three.js 实时渲染。蛐蛐模型用 [sculta](https://github.com/wrong-nebula/sculta)
-  由 Python 参数脚本驱动生成（`assets/model-src/gen_cricket.py` → `cricket.sculta`
-  → `assets/models/cricket.glb`）：**64 个部件、10.9k 三角面**，包含分段腹部（loft 椭球
+- **3D 场景**：Three.js 实时渲染。两个品种各自有**独立几何**的蛐蛐模型，由
+  [sculta](https://github.com/wrong-nebula/sculta) 参数脚本生成
+  （`assets/model-src/gen_cricket.py tiger|assassin` →
+  `assets/models/cricket_<variant>.glb`）：**每个 64 个部件、10.9k 三角面**，包含分段腹部（loft 椭球
   截面 + 腹节棱线）、前胸背板、复眼/单眼、唇基与上颚、口须、触角（贝塞尔路径扫掠）、
   两片贴合腹部的翅盖（叶片截面，可绕翅根开合）、三对分节足（基节→股节→膝球→胫节→
   踝→跗节，后足带距刺）与尾部双尾须。罐壁、砂地、土丘与表面纹理全部由代码/Canvas
   生成，**零外部请求、零外部资源**。
 
-  想改模型：编辑 `assets/model-src/gen_cricket.py` 里的截面/关节参数，重跑脚本即可。
+  想改模型：编辑 `assets/model-src/gen_cricket.py` 里的截面/关节参数，或调整文件头的
+  `VARIANTS` 表（躯干宽高、腿粗细与外展、头型、触角长、后腿肌腹、距刺），然后：
+
+  ```bash
+  cd assets/model-src
+  python3 gen_cricket.py tiger     # -> cricket_tiger.sculta
+  python3 gen_cricket.py assassin  # -> cricket_assassin.sculta
+  npx -y sculta-3d eval --strict --scene --out ../models/cricket_tiger.glb cricket_tiger.sculta
+  npx -y sculta-3d eval --strict --scene --out ../models/cricket_assassin.glb cricket_assassin.sculta
+  ```
+
+  品种差异（不是缩放，是不同几何）：
+
+  | 特征 | 赤砂将军（tiger） | 玄青刺客（assassin） |
+  |---|---|---|
+  | 躯干 | 宽 +16% / 高 +8%（敦实） | 宽 −14% / 高 −8%（扁瘦） |
+  | 腿 | 粗 +20%，外展收紧 | 细 −16%，外展更大（长腿） |
+  | 头 | 大而方（宽 +10%） | 小而窄（宽 −8%） |
+  | 触角 | 短（0.86×） | 长（1.26×） |
+  | 后腿股节 | 粗（1.28×，顶翻发力） | 细（0.88×） |
 - **确定性仿真**：固定 120Hz 步长、mulberry32 随机源，同一 seed 可逐帧复现。
 - **完整 API**：观测 / 移动 / 出招 / 接管 / 重置 / 事件流，另附 WebSocket 30Hz 状态推送。
 - **内置 AI**：三档难度，与玩家使用完全相同的意图接口；实测难度矩阵严格有序。
@@ -241,7 +261,7 @@ src/            共享内核（服务端与测试使用，纯逻辑）
 server/index.mjs  HTTP + WebSocket 服务、静态资源
 public/           前端（Three.js 页面、HUD、特效、音效）
 assets/model-src/ 蛐蛐模型生成器（Python → Sculta-Pipe）
-assets/models/    sculta 编译出的蛐蛐 GLB
+assets/models/    sculta 编译出的两个品种 GLB（cricket_tiger / cricket_assassin）
 scripts/smoke.mjs 端到端 API 冒烟（17 项）
 scripts/balance.mjs 难度矩阵与先手偏差回归
 scripts/render.js  Playwright 截图自检

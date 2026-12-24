@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { createRenderer } from './renderer.js';
 import { createArena, groundHeight } from './arena-mesh.js';
-import { loadCricketTemplate, createCricketRig, setWingSpread, animateLegs, animateAntennae } from './cricket.js';
+import { loadAllCricketTemplates, createCricketRig, setWingSpread, animateLegs, animateAntennae } from './cricket.js';
 import { Effects } from './fx.js';
 import { QuquClient } from './net.js';
 import { Hud, toast } from './hud.js';
@@ -19,7 +19,7 @@ window.__dbg = {};
 const hud = new Hud(client);
 Object.assign(window.__dbg, { scene, camera, controls, hud });
 
-let template = null;
+let templates = {};  // variant -> 模板
 let arenaDesc = null;
 let arenaRoot = null;
 const fighters = {};
@@ -43,7 +43,7 @@ let lastIntentAt = 0;
   client.connect();
 
   try {
-    template = await loadCricketTemplate();
+    templates = await loadAllCricketTemplates();
   } catch (err) {
     console.error(err);
     toast('蛐蛐模型加载失败');
@@ -131,12 +131,15 @@ function onState(snap) {
 }
 
 function ensureFighters() {
-  if (!template || !snapshot || ready) return;
+  if (!templates || !Object.keys(templates).length || !snapshot || ready) return;
   const paletteOf = (variant) =>
     (client.meta?.fighters || []).find((x) => x.id === variant)?.palette || { body: '#3e1d0c', wing: '#6a4420' };
   for (const f of snapshot.fighters) {
-    const sizeMul = f.variant === 'tiger' ? 1.06 : 0.96;
-    const rig = createCricketRig(template, paletteOf(f.variant), MODEL_EXTENT_X * sizeMul);
+    // 模型几何已按品种独立建模，这里的倍率只做微调（不再承担"区分体型"的职责）
+    const tpl = templates[f.variant] || templates.tiger;
+    if (!tpl) return;
+    const sizeMul = f.variant === 'tiger' ? 1.02 : 1.0;
+    const rig = createCricketRig(tpl, paletteOf(f.variant), MODEL_EXTENT_X * sizeMul);
     rig.side = f.side;
     rig.pos = new THREE.Vector3();
     rig.prevPos = new THREE.Vector3();

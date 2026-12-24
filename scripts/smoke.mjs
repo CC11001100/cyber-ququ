@@ -230,7 +230,7 @@ check('并发读请求稳定', async () => {
 });
 
 check('静态首页与资源可达', async () => {
-  for (const p of ['/', '/css/style.css', '/js/main.js', '/assets/models/cricket.glb', '/src/skills.mjs']) {
+  for (const p of ['/', '/css/style.css', '/js/main.js', '/assets/models/cricket_tiger.glb', '/assets/models/cricket_assassin.glb', '/src/skills.mjs']) {
     const res = await fetch(url + p);
     assert.equal(res.status, 200, p);
     assert.ok((await res.arrayBuffer()).byteLength > 0, p);

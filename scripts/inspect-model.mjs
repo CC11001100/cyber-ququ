@@ -3,7 +3,7 @@
 //   node scripts/inspect-model.mjs [模型URL] [输出前缀]
 import { chromium } from 'playwright';
 
-const model = process.argv[2] || '/assets/models/cricket.glb';
+const model = process.argv[2] || '/assets/models/cricket_tiger.glb';
 const outPrefix = process.argv[3] || '/tmp/ququ-model';
 const base = process.env.INSPECT_BASE || 'http://127.0.0.1:8787';
 const views = ['iso', 'side', 'top', 'front', 'head'];

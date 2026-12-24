@@ -3,7 +3,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-const MODEL_URL = '/assets/models/cricket.glb';
+// 每个品种对应一份独立模型（几何本身就不同：重型宽厚/腿粗/触角短，轻型窄瘦/腿长/触角长）
+const MODELS = {
+  tiger: '/assets/models/cricket_tiger.glb',
+  assassin: '/assets/models/cricket_assassin.glb',
+};
+const DEFAULT_VARIANT = 'tiger';
 
 // 同一模型被两个品种共用：所有着色都从 palette 派生，以便染色。
 // 数值是"相对基色"的明度倍数，避免 GLB 自带颜色与染色打架。
@@ -103,9 +108,25 @@ function surfaceMap(kind) {
   return tex;
 }
 
-export async function loadCricketTemplate() {
+const templateCache = new Map();
+
+export function variantModelUrl(variant) {
+  return MODELS[variant] || MODELS[DEFAULT_VARIANT];
+}
+
+export async function loadAllCricketTemplates() {
+  const keys = Object.keys(MODELS);
+  const list = await Promise.all(keys.map((k) => loadCricketTemplate(k)));
+  const out = {};
+  list.forEach((t) => (out[t.variant] = t));
+  return out;
+}
+
+export async function loadCricketTemplate(variant = DEFAULT_VARIANT) {
+  const key = variant in MODELS ? variant : DEFAULT_VARIANT;
+  if (templateCache.has(key)) return templateCache.get(key);
   const loader = new GLTFLoader();
-  const gltf = await loader.loadAsync(MODEL_URL);
+  const gltf = await loader.loadAsync(MODELS[key]);
   const root = gltf.scene;
   const box = new THREE.Box3().setFromObject(root);
   const size = box.getSize(new THREE.Vector3());
@@ -118,7 +139,8 @@ export async function loadCricketTemplate() {
       parts.push({ name: o.name, geometry: geo, baseMaterial: Array.isArray(o.material) ? o.material[0] : o.material });
     }
   });
-  return {
+  const tpl = {
+    variant: key,
     parts,
     size,
     box,
@@ -128,6 +150,8 @@ export async function loadCricketTemplate() {
     widthM: size.z,
     heightM: size.y,
   };
+  templateCache.set(key, tpl);
+  return tpl;
 }
 
 /**
