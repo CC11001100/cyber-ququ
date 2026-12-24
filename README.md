@@ -3,10 +3,15 @@
 3D 蛐蛐罐 + 可编程对局的斗蛐蛐游戏。两只蛐蛐在青玉、琥珀、灰砂的罐底搏斗，
 **人类可以用键盘接管下场，也可以完全交给外部 agent 通过 HTTP / WebSocket API 操控**。
 
-- **3D 场景**：Three.js 实时渲染，蛐蛐模型由 [sculta](https://github.com/wrong-nebula/sculta)
-  参数化建模生成（`assets/models/cricket.glb`，1760 三角面，16 个部件：头、胸腹、
-  双翅、六足、触角、尾须）。罐壁、砂地、土丘全部由代码/Canvas 贴图生成，
-  **零外部请求、零外部资源**。
+- **3D 场景**：Three.js 实时渲染。蛐蛐模型用 [sculta](https://github.com/wrong-nebula/sculta)
+  由 Python 参数脚本驱动生成（`assets/model-src/gen_cricket.py` → `cricket.sculta`
+  → `assets/models/cricket.glb`）：**64 个部件、10.9k 三角面**，包含分段腹部（loft 椭球
+  截面 + 腹节棱线）、前胸背板、复眼/单眼、唇基与上颚、口须、触角（贝塞尔路径扫掠）、
+  两片贴合腹部的翅盖（叶片截面，可绕翅根开合）、三对分节足（基节→股节→膝球→胫节→
+  踝→跗节，后足带距刺）与尾部双尾须。罐壁、砂地、土丘与表面纹理全部由代码/Canvas
+  生成，**零外部请求、零外部资源**。
+
+  想改模型：编辑 `assets/model-src/gen_cricket.py` 里的截面/关节参数，重跑脚本即可。
 - **确定性仿真**：固定 120Hz 步长、mulberry32 随机源，同一 seed 可逐帧复现。
 - **完整 API**：观测 / 移动 / 出招 / 接管 / 重置 / 事件流，另附 WebSocket 30Hz 状态推送。
 - **内置 AI**：三档难度，与玩家使用完全相同的意图接口；实测难度矩阵严格有序。
@@ -235,7 +240,8 @@ src/            共享内核（服务端与测试使用，纯逻辑）
   ai.mjs          内置 AI（三档难度）
 server/index.mjs  HTTP + WebSocket 服务、静态资源
 public/           前端（Three.js 页面、HUD、特效、音效）
-assets/models/    sculta 生成的蛐蛐 GLB
+assets/model-src/ 蛐蛐模型生成器（Python → Sculta-Pipe）
+assets/models/    sculta 编译出的蛐蛐 GLB
 scripts/smoke.mjs 端到端 API 冒烟（17 项）
 scripts/balance.mjs 难度矩阵与先手偏差回归
 scripts/render.js  Playwright 截图自检

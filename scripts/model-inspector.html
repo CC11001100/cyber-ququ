@@ -1,0 +1,56 @@
+<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#15110d}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/vendor/three/build/three.module.js","three/addons/":"/vendor/three/examples/jsm/"}}</script>
+</head><body><script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+const params = new URLSearchParams(location.search);
+const modelUrl = params.get('model') || '/assets/models/cricket.glb';
+const renderer = new THREE.WebGLRenderer({antialias:true, preserveDrawingBuffer:true});
+renderer.setSize(900,900);
+renderer.setPixelRatio(1);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.95;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#15110d');
+const loader = new GLTFLoader();
+const gltf = await loader.loadAsync(modelUrl);
+const root = gltf.scene;
+const box = new THREE.Box3().setFromObject(root);
+const size = box.getSize(new THREE.Vector3());
+const center = box.getCenter(new THREE.Vector3());
+scene.add(root);
+// 地面
+const gy = new THREE.Mesh(new THREE.CircleGeometry(size.length()*1.4, 64), new THREE.MeshStandardMaterial({color:'#4a4034', roughness:1}));
+gy.rotation.x = -Math.PI/2; gy.position.y = box.min.y + 0.0002; gy.receiveShadow = true;
+scene.add(gy);
+const key = new THREE.DirectionalLight('#ffeedd', 2.6); key.position.set(-size.x, size.x*1.6, size.z); key.castShadow = true;
+key.shadow.mapSize.set(1024,1024);
+const d = size.length()*0.9;
+Object.assign(key.shadow.camera, {left:-d, right:d, top:d, bottom:-d, near:0.01, far:size.length()*6});
+scene.add(key);
+const fill = new THREE.DirectionalLight('#8fb6d8', 0.8); fill.position.set(size.x, size.x*0.6, -size.z); scene.add(fill);
+const rim = new THREE.DirectionalLight('#ff9c55', 1.5); rim.position.set(0, size.x*0.3, -size.x*1.5); scene.add(rim);
+scene.add(new THREE.HemisphereLight('#7a90a0','#1a1208', 0.5));
+const cam = new THREE.PerspectiveCamera(35, 1, size.length()/1000, size.length()*10);
+const views = {
+  iso:   [0.9, 0.55, 1.0],
+  side:  [0.02, 0.12, 1.0],
+  top:   [0.0, 1.0, 0.05],
+  front: [1.0, 0.18, 0.0],
+  back:  [-1.0, 0.2, 0.15],
+  head:  [0.55, 0.32, 0.42],
+};
+const view = params.get('view') || 'iso';
+const dist = size.length() * (parseFloat(params.get('zoom'))||1.25);
+const dir = views[view] || views.iso;
+const v = new THREE.Vector3(...dir).normalize();
+cam.position.copy(center).addScaledVector(v, dist);
+cam.lookAt(center);
+renderer.render(scene, cam);
+window.__ready = true;
+window.__size = size.toArray();
+window.__tris = (()=>{let t=0; root.traverse(o=>{if(o.isMesh){const g=o.geometry;t += (g.index?g.index.count:g.attributes.position.count)/3;}}); return t;})();
+</script></body></html>

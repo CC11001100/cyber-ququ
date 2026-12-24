@@ -15,12 +15,15 @@ const client = new QuquClient();
 const canvas = document.getElementById('stage');
 const { renderer, scene, camera, controls } = createRenderer(canvas);
 const fx = new Effects(scene);
+window.__dbg = {};
 const hud = new Hud(client);
+Object.assign(window.__dbg, { scene, camera, controls, hud });
 
 let template = null;
 let arenaDesc = null;
 let arenaRoot = null;
 const fighters = {};
+Object.assign(window.__dbg, { fighters });
 let ready = false;
 let manualSide = null;
 let cameraMode = 'follow';
@@ -196,17 +199,16 @@ function updateVisuals(dt) {
     animateLegs(rig.meshes, rig.legPhase, rig.speed01, f.fallen);
     animateAntennae(rig.meshes, now, 0.6 + (1 - f.hpPct / 100) * 1.6);
 
-    let spreadTarget = 0.08 + rig.speed01 * 0.18;
+    let spreadTarget = 0;        // 静止收拢贴背
     let fanTarget = 0;
     if (f.action?.id === 'guard') {
-      spreadTarget = 1;
+      spreadTarget = 1;          // 振翅威吓：全开
       fanTarget = 1;
     }
-    if (f.action?.id === 'charge' && f.action.phase === 'windup') spreadTarget = 0.55;
-    if (f.fallen) spreadTarget = 0.8;
+    if (f.fallen) spreadTarget = 0.45;   // 翻倒：半开露腹侧
     rig.wingSpread += (spreadTarget - rig.wingSpread) * Math.min(1, dt * 9);
     rig.wingFan += (fanTarget - rig.wingFan) * Math.min(1, dt * 5);
-    setWingSpread(rig.meshes, rig.wingSpread, rig.wingFan);
+    setWingSpread(rig.meshes, rig.wingSpread, rig.wingFan, rig.pivotGroups);
 
     let pitchTarget = 0;
     if (f.action?.id === 'charge') {

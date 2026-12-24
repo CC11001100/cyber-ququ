@@ -71,12 +71,12 @@ export function createRenderer(canvas) {
   scene.add(spot);
   scene.add(spot.target);
 
-  // 氛围点光（红/绿区分两侧，不影响真实感太多）
-  const accentA = new THREE.PointLight('#e2633a', 0.3, 0.5, 2);
-  accentA.position.set(-0.12, 0.06, 0.06);
+  // 极弱的暖侧光，只用于让罐壁有立体感，不给蛐蛐染色
+  const accentA = new THREE.PointLight('#ffcf9a', 0.12, 0.45, 2.2);
+  accentA.position.set(-0.10, 0.10, 0.08);
   scene.add(accentA);
-  const accentB = new THREE.PointLight('#5ba37a', 0.25, 0.5, 2);
-  accentB.position.set(0.12, 0.06, -0.06);
+  const accentB = new THREE.PointLight('#ffd7b0', 0.10, 0.45, 2.2);
+  accentB.position.set(0.10, 0.10, -0.08);
   scene.add(accentB);
 
   const BASE_FOV = 34;

@@ -5,41 +5,102 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const MODEL_URL = '/assets/models/cricket.glb';
 
+// 同一模型被两个品种共用：所有着色都从 palette 派生，以便染色。
+// 数值是"相对基色"的明度倍数，避免 GLB 自带颜色与染色打架。
 const MATERIAL_RULES = {
-  body: { body: true },
-  head: { body: true, darken: 0.06 },
-  eye: { color: '#141010', roughness: 0.16, metalness: 0.7 },
-  antenna: { darken: 0.55 },
-  cerci: { darken: 0.5 },
-  leg: { darken: 0.45 },
-  wing: { wing: true },
+  body:     { role: 'body',   shade: 1.00, rough: 0.60, metal: 0.10, bump: 'scale' },
+  pron:     { role: 'body',   shade: 0.86, rough: 0.46, metal: 0.16, bump: 'scale', gloss: 0.5 },
+  head:     { role: 'body',   shade: 0.94, rough: 0.62, metal: 0.10, bump: 'scale' },
+  spine:    { role: 'body',   shade: 0.55, rough: 0.70, metal: 0.06, bump: 'scale' },
+  eye:      { role: 'eye',    shade: 1.00, rough: 0.10, metal: 0.55 },
+  antenna:  { role: 'body',   shade: 0.62, rough: 0.80, metal: 0.02 },
+  cerci:    { role: 'body',   shade: 0.66, rough: 0.78, metal: 0.02 },
+  leg:      { role: 'body',   shade: 0.72, rough: 0.74, metal: 0.04 },
+  wing:     { role: 'wing',   shade: 1.00, rough: 0.42, metal: 0.22, bump: 'wing', gloss: 0.7 },
 };
+
+function ruleFor(partName) {
+  const base = String(partName || '').replace(/_?(fore|mid|hind)(_l|_r)?$/, '').replace(/_l$|_r$/, '');
+  if (MATERIAL_RULES[partName]) return MATERIAL_RULES[partName];
+  const n = String(partName || '');
+  if (/^(coxa|femur|knee|tibia|ankle|tarsus|spur)_/.test(n)) return MATERIAL_RULES.leg;
+  if (/^abd_ring_/.test(n)) return MATERIAL_RULES.spine;
+  if (n === 'clypeus' || n === 'mand_l' || n === 'mand_r') return MATERIAL_RULES.pron;
+  if (n === 'palp_l' || n === 'palp_r') return MATERIAL_RULES.antenna;
+  if (n === 'ocellus') return MATERIAL_RULES.eye;
+  return MATERIAL_RULES[base] || MATERIAL_RULES.body;
+}
 
 function tint(baseMat, rule, palette) {
   const mat = baseMat.clone();
   mat.vertexColors = false;
   const pBody = new THREE.Color(palette.body);
   const pWing = new THREE.Color(palette.wing);
-  if (rule.body) {
-    mat.color.copy(pBody);
-    if (rule.darken) mat.color.lerp(new THREE.Color('#000000'), rule.darken);
-    mat.roughness = 0.78;
-    mat.metalness = 0.04;
-  } else if (rule.wing) {
-    mat.color.copy(pWing).multiplyScalar(0.75);
-    mat.roughness = 0.72;
-    mat.metalness = 0.12;
-  } else if (rule.color) {
-    mat.color.set(rule.color);
-    mat.roughness = rule.roughness ?? 0.3;
-    mat.metalness = rule.metalness ?? 0.4;
-  } else {
-    mat.color.copy(pBody).lerp(new THREE.Color('#000000'), rule.darken ?? 0.45);
-    mat.roughness = 0.78;
-    mat.metalness = 0.04;
-  }
+  const src = rule.role === 'wing' ? pWing.clone().lerp(pBody, 0.30)
+    : rule.role === 'eye' ? new THREE.Color(palette.eye || '#0c0906')
+    : pBody;
+  // GLB 是中性灰基底：目标色直接作为颜色，明度差异由 rule.shade 调节
+  mat.color.copy(src).multiplyScalar(rule.shade ?? 1);
+  mat.roughness = rule.rough ?? 0.6;
+  mat.metalness = rule.metal ?? 0.1;
+  if (rule.bump) mat.bumpMap = surfaceMap(rule.bump);
+  if (rule.bump) mat.bumpScale = rule.bump === 'wing' ? 0.0007 : 0.0009;
+  mat.envMapIntensity = rule.gloss ?? 0.35;
   mat.side = THREE.DoubleSide;
   return mat;
+}
+
+// ---- 程序化表面细节：几丁质鳞纹 + 细毛颗粒（Canvas 生成，无外部资源） ----
+const surfaceCache = {};
+
+function surfaceMap(kind) {
+  if (surfaceCache[kind]) return surfaceCache[kind];
+  const S = 256;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const ctx = cv.getContext('2d');
+  const img = ctx.createImageData(S, S);
+  const d = img.data;
+  // 值噪声（多倍频）
+  let seed = kind === 'wing' ? 4242 : 1717;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const grid = [];
+  const cell = kind === 'wing' ? 22 : 12; // 翅是宽鳞片纹，身体是细小颗粒
+  const gx = Math.ceil(S / cell) + 1;
+  for (let i = 0; i < gx * gx; i++) grid.push(rnd());
+  const val = (x, y) => {
+    const fx = x / cell, fy = y / cell;
+    const ix = Math.floor(fx), iy = Math.floor(fy);
+    const tx = fx - ix, ty = fy - iy;
+    const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+    const a = grid[iy * gx + ix], b = grid[iy * gx + ix + 1];
+    const c = grid[(iy + 1) * gx + ix], e = grid[(iy + 1) * gx + ix + 1];
+    return (a * (1 - sx) + b * sx) * (1 - sy) + (c * (1 - sx) + e * sx) * sy;
+  };
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      let h;
+      if (kind === 'wing') {
+        // 鳞片纹：沿长轴方向的条纹 + 轻微噪点
+        const stripe = 0.5 + 0.5 * Math.sin((x * 0.9 + y * 0.25) * 1.1 + val(x, y) * 2.2);
+        h = 0.35 + 0.4 * stripe + 0.25 * val(x * 2, y * 2);
+      } else {
+        // 绒毛颗粒：细碎高频
+        h = 0.5 + 0.5 * (1.4 * val(x, y) - 0.7) + 0.18 * (1.4 * val(x * 3, y * 3) - 0.7);
+      }
+      const v = Math.max(0, Math.min(255, h * 255));
+      const i = (y * S + x) * 4;
+      d[i] = d[i + 1] = d[i + 2] = v;
+      d[i + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(kind === 'wing' ? 4 : 6, kind === 'wing' ? 4 : 6);
+  tex.anisotropy = 4;
+  surfaceCache[kind] = tex;
+  return tex;
 }
 
 export async function loadCricketTemplate() {
@@ -76,6 +137,7 @@ export async function loadCricketTemplate() {
  *   bodyGroup  —— 模型本体（已把脚对齐到 y=0）
  */
 function buildRig(template, palette, scale) {
+  const pivotGroups = {};
   const outer = new THREE.Group();
   const pitchGroup = new THREE.Group();
   const bodyGroup = new THREE.Group();
@@ -84,10 +146,11 @@ function buildRig(template, palette, scale) {
   const meshes = {};
   for (const part of template.parts) {
     const base = part.baseMaterial;
-    const key = base.name || base.uuid;
+    const rule = ruleFor(part.name);
+    const key = `role:${rule.role}:${rule.shade}:${part.title || base.name || base.uuid}`;
     let mat = shared.get(key);
     if (!mat) {
-      mat = tint(base, MATERIAL_RULES[key] || {}, palette);
+      mat = tint(base, rule, palette);
       shared.set(key, mat);
     }
     const mesh = new THREE.Mesh(part.geometry, mat);
@@ -95,7 +158,19 @@ function buildRig(template, palette, scale) {
     mesh.castShadow = false;
     mesh.receiveShadow = false;
     meshes[part.name] = mesh;
-    model.add(mesh);
+    // 翅膀必须绕"翅根"旋转：包一层枢轴组，网格反向偏移到枢轴原点
+    const isWing = part.name === 'wing_l' || part.name === 'wing_r';
+    if (isWing) {
+      const side = part.name.endsWith('_l') ? 1 : -1;
+      const rootWorld = new THREE.Vector3(0.0195, 0.0022, 0.0083 * side);
+      pivotGroups[part.name] = new THREE.Group();
+      pivotGroups[part.name].position.copy(rootWorld);
+      mesh.position.copy(rootWorld).multiplyScalar(-1);
+      pivotGroups[part.name].add(mesh);
+      model.add(pivotGroups[part.name]);
+    } else {
+      model.add(mesh);
+    }
   }
   model.position.y = template.groundOffsetY;
   bodyGroup.add(model);
@@ -112,7 +187,7 @@ function buildRig(template, palette, scale) {
   outer.add(pitchGroup);
   // 整体缩放到目标体型
   outer.scale.setScalar(scale);
-  return { outer, pitchGroup, bodyGroup, model, meshes, template, scale, contactShadow: shadow };
+  return { outer, pitchGroup, bodyGroup, model, meshes, template, scale, contactShadow: shadow, pivotGroups };
 }
 
 /** 按蛐蛐的边长/宽/高比例，生成"体型缩放到 ~lengthM"的 rig */
@@ -138,16 +213,26 @@ function contactShadowTexture() {
   return _contactTex;
 }
 
-/** 翅膀开合：0 = 收拢，1 = 完全张开 */
-export function setWingSpread(meshes, spread01, fan = 0) {
-  const l = meshes.wing_l;
-  const r = meshes.wing_r;
+/** 翅膀开合：0 = 收拢（贴背），1 = 完全张开（振翅）。
+ *  模型里的翅盖是按"收拢贴腹"建的几何，因此 0 时必须是零旋转/零位移，不能再加偏置。 */
+export function setWingSpread(meshes, spread01, fan = 0, pivotGroups = null) {
+  const l = (pivotGroups && pivotGroups.wing_l) || meshes.wing_l;
+  const r = (pivotGroups && pivotGroups.wing_r) || meshes.wing_r;
   if (!l || !r) return;
   const s = Math.max(0, Math.min(1, spread01));
-  l.rotation.z = -0.06 - s * 0.9;
-  r.rotation.z = 0.06 + s * 0.9;
-  l.rotation.x = fan * 0.55;
-  r.rotation.x = -fan * 0.55;
+  if (!l.userData.home) {
+    l.userData.home = { rotZ: l.rotation.z, rotX: l.rotation.x, py: l.position.y, pz: l.position.z };
+    r.userData.home = { rotZ: r.rotation.z, rotX: r.rotation.x, py: r.position.y, pz: r.position.z };
+  }
+  const HL = l.userData.home;
+  const HR = r.userData.home;
+  // 张开 = 绕 X 轴向上翻开，同时向外抬高一点点（幅度受翅长限制，0.55 已是极限）
+  l.rotation.z = HL.rotZ - s * 0.34;
+  r.rotation.z = HR.rotZ + s * 0.34;
+  l.rotation.x = HL.rotX + fan * 0.16;
+  r.rotation.x = HR.rotX - fan * 0.16;
+  l.position.y = HL.py + s * 0.0012;
+  r.position.y = HR.py + s * 0.0012;
 }
 
 /** 走路：六条腿按相位交替摆动 */

@@ -537,6 +537,9 @@ export function createApp(options = {}) {
       candidates.push(path.join(THREE_DIR, rel));
     } else if (p.startsWith('/src/')) {
       candidates.push(path.join(ROOT, p));
+    } else if (p === '/__insp') {
+      // 开发期模型检视页（scripts/inspect-model.mjs 会用到），仅在存在时提供
+      candidates.push(path.join(ROOT, 'scripts', 'model-inspector.html'));
     } else if (p.startsWith('/assets/models/')) {
       candidates.push(path.join(ROOT, p));
     } else {
