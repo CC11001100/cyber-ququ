@@ -208,9 +208,9 @@ palp_r = f"sweep([(0.30*cos(i*2*pi/7), 0.30*sin(i*2*pi/7)) for i in range(7)], [
 LEGS_raw = [
   # name, coxa(体侧起点), knee, ankle, toe, r_coxa, r_femur, r_tibia
   # 前腿短，向前外下垂；中腿向两侧摊开；后腿是跳跃腿，股节抬到背部高度
-  ("fore", (10.2,  2.70, 2.70), (13.8,  6.20, 2.90), (16.8,  8.60, 0.85), (17.8,  9.20, 0.16), 0.78, 0.92, 0.34),
-  ("mid",  ( 2.4,  4.35, 2.70), ( 2.6, 10.80, 3.00), ( 1.4, 13.00, 0.85), ( 1.3, 13.60, 0.16), 0.86, 1.04, 0.36),
-  ("hind", (-7.4,  4.30, 4.60), (-14.2,  6.20, 7.00), (-12.2,  7.30, 0.90), (-11.6,  7.90, 0.16), 1.00, 1.28, 0.34),
+  ("fore", (10.2,  2.80, 2.60), (13.6,  6.30, 3.90), (16.4,  8.60, 0.72), (17.2,  9.30, 0.14), 0.74, 0.86, 0.32),
+  ("mid",  ( 2.4,  4.45, 2.60), ( 3.2, 10.70, 4.20), ( 1.8, 12.90, 0.70), ( 1.7, 13.60, 0.14), 0.82, 0.98, 0.34),
+  ("hind", (-7.2,  4.40, 4.50), (-13.8,  6.60, 7.90), (-12.2,  7.60, 0.68), (-11.6,  8.20, 0.14), 0.96, 1.24, 0.32),
 ]
 
 def scale_leg_pt(p, spread=1.0):
@@ -253,28 +253,57 @@ def limb_segment(name, p0, p1, r, matname="leg", out=0.20, up=0.0, segs=9, n=11)
     expr += f' | mat("{matname}", color={c}, roughness={ro}, metallic={me})'
     return (name, expr)
 leg_parts = []
-JOINT_R = {"fore": 0.56, "mid": 0.60, "hind": 0.72}
+
+def tube_of(pts, r, segs=12):
+    path = "[" + ", ".join("(" + ", ".join(f(c) for c in p) + ")" for p in pts) + "]"
+    return f"tube({path}, r={f(r)}, segs={segs})"
+
+def vseg_parts(name, pts, radii, segs=12):
+    """沿一条折线做变径管，返回 [(partName, expr)]。
+    不做布尔 union：等径段共用端点 + 半径相近，视觉上连续，且完全避开
+    细管上的近似布尔不稳定问题（两者都是水密体，只是互相套接）。"""
+    out = []
+    n = len(pts) - 1
+    for i in range(n):
+        sub = f"{name}_{chr(97+i)}" if n > 1 else name
+        out.append((sub, tube_of([pts[i], pts[i + 1]], radii[i], segs) + " | smooth(50)" + matop("leg")))
+    return out
+
+def blend_pts(a, b, t=0.28):
+    """在两段之间插入过渡点，让路径更顺。"""
+    return tuple(a[i] + (b[i]-a[i])*t for i in range(3))
+
 for (nm, coxa, knee, ankle, toe, rc, rf, rt) in LEGS:
     for side, sname in ((1, "l"), (-1, "r")):
         c = mirror(coxa, side); k = mirror(knee, side); a = mirror(ankle, side); t = mirror(toe, side)
-        c2 = midpoint(c, k, 0.20 if nm == 'hind' else 0.30)
         is_hind = (nm == "hind")
-        leg_parts.append(limb_segment(f"coxa_{nm}_{sname}", c, c2, rc*0.86, out=0.04, segs=10, n=8))
-        leg_parts.append((f"hip_{nm}_{sname}",
-            f"sphere({f(rc*0.92)}, segs=12, rings=8) | scale(1.0, 0.75, 1.0) | move({f(c[0])}, {f(c[1])}, {f(c[2])})" + matop("leg")))
-        leg_parts.append(limb_segment(f"femur_{nm}_{sname}", c2, k, (rf*0.62 if is_hind else rf*0.55),
-                                      out=0.07, segs=9, n=13))
-        jr = JOINT_R[nm]
-        leg_parts.append((f"knee_{nm}_{sname}",
-            f"sphere({f(jr)}, segs=12, rings=8) | scale(1.15, 1.0, 1.0) | move({f(k[0])}, {f(k[1])}, {f(k[2])})" + matop("leg")))
-        leg_parts.append(limb_segment(f"tibia_{nm}_{sname}", k, a, rf*0.28, out=0.04, segs=8, n=11))
-        leg_parts.append((f"ankle_{nm}_{sname}",
-            f"sphere({f(rt*1.10)}, segs=10, rings=6) | move({f(a[0])}, {f(a[1])}, {f(a[2])})" + matop("leg")))
-        leg_parts.append(limb_segment(f"tarsus_{nm}_{sname}", a, t, rt*0.62, out=0.02, segs=7, n=7))
-        # 胫节末端的距刺（跳跃腿特征）
+        r_f = rf             # 股节最大半径（重型后腿会更粗）
+        r_t = rf * 0.52      # 胫节半径
+        r_s = max(rt * 0.70, 0.18)
+
+        # 关节处取一个"公共点"，两段都从这里起/终，半径接近 → 弯折连续、无球体
+        k_hip = blend_pts(k, a, 0.10)   # 膝后一点点
+        a_hip = blend_pts(k, a, 0.92)   # 踝前一点点
+
+        # 股节：hip -> (肌腹鼓起) -> 膝 -> 略过膝
+        femur_pts = [c, blend_pts(c, k, 0.30), blend_pts(c, k, 0.62), k, k_hip]
+        femur_rad = [r_f * 0.80, r_f * 1.06, r_f * 1.04, r_f * 0.88, r_t]
+
+        # 胫节：膝前重叠 -> 膝 -> 踝 -> 略过踝
+        tibia_pts = [blend_pts(c, k, 0.86), k, blend_pts(k, a, 0.40), blend_pts(k, a, 0.72), a, a_hip]
+        tibia_rad = [r_f * 0.90, r_t * 1.10, r_t, r_t * 0.92, r_t * 0.86, r_s]
+
+        # 跗节：踝前重叠 -> 足尖（细）
+        tars_pts = [blend_pts(k, a, 0.94), t]
+        tars_rad = [r_s, r_s * 0.75]
+
+        leg_parts.extend(vseg_parts(f"femur_{nm}_{sname}", femur_pts, femur_rad, 12))
+        leg_parts.extend(vseg_parts(f"tibia_{nm}_{sname}", tibia_pts, tibia_rad, 12))
+        leg_parts.extend(vseg_parts(f"tarsus_{nm}_{sname}", tars_pts, tars_rad, 9))
+
         if is_hind:
-            spur_a = (a[0]-1.0*VP["spur_len"], a[1]+1.6*side*VP["spur_len"], a[2]+0.35*VP["spur_len"])
-            leg_parts.append(limb_segment(f"spur_{nm}_{sname}", a, spur_a, rt*0.35, out=0.0, segs=6, n=5))
+            spur_a = (a[0] - 1.0 * VP["spur_len"], a[1] + 1.6 * side * VP["spur_len"], a[2] + 0.35 * VP["spur_len"])
+            leg_parts.append((f"spur_{nm}_{sname}", tube_of([a, spur_a], r_s * 0.62, 8) + " | smooth(40)" + matop("leg")))
 
 # ---------- wings (tegmina) ----------
 # 两片翅覆盖腹部：用曲面 sheet 或 loft 扁截面。用 loft 扁椭圆更可控。
@@ -329,8 +358,8 @@ def wing(name, side, x0, x1, span0, span1, lift, thick, tip_lift):
         "(" + f(x) + ", [" + ", ".join(f"({f(a)}, {f(b)})" for a, b in pts) + "])" for x, pts in stations
     ) + "]) | smooth(55)" + matop("wing")
 
-wing_l = wing("wing_l", 1, -19.8, 4.6, 0.96 * VP["wing_span"], 0.93 * VP["wing_span"], 0.10, 0.40, 0.12)
-wing_r = wing("wing_r", -1, -19.8, 4.6, 0.96 * VP["wing_span"], 0.93 * VP["wing_span"], 0.10, 0.40, 0.12)
+wing_l = wing("wing_l", 1, -19.9, 5.4, 0.99 * VP["wing_span"], 0.95 * VP["wing_span"], 0.08, 0.46, 0.16)
+wing_r = wing("wing_r", -1, -19.9, 5.4, 0.99 * VP["wing_span"], 0.95 * VP["wing_span"], 0.08, 0.46, 0.16)
 
 # ---------- cerci ----------
 CER_PROF = "[(0.52*cos(i*2*pi/7), 0.52*sin(i*2*pi/7)) for i in range(7)]"
