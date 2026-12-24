@@ -88,20 +88,22 @@ def matop(name):
 # 用 python3 gen_cricket.py [tiger|assassin] 选择，默认 tiger。
 VARIANTS = {
     "tiger": dict(
-        body_w=1.16, body_h=1.08,      # 躯干宽度 / 高度倍率（粗壮、敦实）
-        leg_r=1.20,                    # 腿半径倍率
-        leg_spread=0.94,               # 腿外展距离倍率（重装：腿短而收）
-        head_w=1.10, head_h=1.06, head_len=0.96,
+        body_w=1.24, body_h=1.14,      # 躯干宽度 / 高度倍率（粗壮、敦实）
+        body_len=0.94,                 # 体长倍率（重装更短，剪影更"方"）
+        leg_r=1.26,                    # 腿半径倍率
+        leg_spread=0.90,               # 腿外展距离倍率（重装：腿短而收）
+        head_w=1.14, head_h=1.10, head_len=0.94,
         antenna=0.86,                  # 触角长度倍率
         wing_span=1.03,
         hind_bulge=1.28,               # 后腿股节加粗（顶翻型的发力腿）
         spur_len=1.20,
     ),
     "assassin": dict(
-        body_w=0.86, body_h=0.92,
-        leg_r=0.84,
-        leg_spread=1.10,               # 轻装：腿细长、外展更大
-        head_w=0.92, head_h=0.95, head_len=1.04,
+        body_w=0.80, body_h=0.88,
+        body_len=1.10,                 # 轻装更长，剪影更"细长"
+        leg_r=0.78,
+        leg_spread=1.16,               # 轻装：腿细长、外展更大
+        head_w=0.88, head_h=0.92, head_len=1.08,
         antenna=1.26,
         wing_span=0.95,
         hind_bulge=0.88,
@@ -115,6 +117,8 @@ for a in sys.argv[1:]:
         VARIANT = a
 VP = VARIANTS[VARIANT]
 
+_BX0 = 2.0   # 体长缩放的不动点（胸部中段）
+def bx(x): return _BX0 + (x - _BX0) * VP["body_len"]
 def bw(v): return v * VP["body_w"]
 def bh(v): return v * VP["body_h"]
 def lr(v): return v * VP["leg_r"]
@@ -145,7 +149,7 @@ body_st_raw = [
  (  7.6, 3.80, 3.28, 4.60),
  (  9.2, 3.42, 2.92, 4.66)
 ]
-body_st = [(x, bw(w), bh(h), cz) for (x, w, h, cz) in body_st_raw]
+body_st = [(bx(x), bw(w), bh(h), cz) for (x, w, h, cz) in body_st_raw]
 
 # 腹部分节：沿 X 加一段平滑正弦调制，让体表有连续的起伏（而不是"站间突变"的沟）
 def _abd_modulate(x):
@@ -170,7 +174,7 @@ pron_st = [
  (8.2, 3.98, 3.52, 5.20),
  (9.2, 3.44, 3.00, 5.42)
 ]
-pron_st = [(x, bw(w), bh(h), cz) for (x, w, h, cz) in pron_st]
+pron_st = [(bx(x), bw(w), bh(h), cz) for (x, w, h, cz) in pron_st]
 pron = loft_stations(pron_st, 22) + " | smooth(40)" + matop("pron")
 
 # ---------- head ----------
@@ -186,7 +190,7 @@ head_st_raw = [
 ]
 # 头：以胸部连接处 x=8.2 为基准做长度缩放，宽/高分别缩放
 _hx0 = 8.2
-head_st = [(_hx0 + (x - _hx0) * VP["head_len"], hw(w), hh(h), cz) for (x, w, h, cz) in head_st_raw]
+head_st = [(bx(_hx0 + (x - _hx0) * VP["head_len"]), hw(w), hh(h), cz) for (x, w, h, cz) in head_st_raw]
 head = loft_stations(head_st, 20) + " | smooth(45)" + matop("head")
 
 # ---------- eyes / ocelli ----------
@@ -194,23 +198,23 @@ def sphere(loc, r, segs=14, sq=(1,1,1.1), mat="eye"):
     return (f"sphere({f(r)}, segs={segs}) | scale({sq[0]}, {sq[1]}, {sq[2]})"
             f" | move({loc[0]}, {loc[1]}, {loc[2]})" + matop(mat))
 
-_eye_x = _hx0 + (12.55 - _hx0) * VP["head_len"]
+_eye_x = bx(_hx0 + (12.55 - _hx0) * VP["head_len"])
 _eye_y = 2.78 * VP["head_w"]
 _eye_r = 1.12 * ((VP["head_w"] + VP["head_h"]) / 2) ** 0.5
 eye_l = sphere((_eye_x, _eye_y, 5.35), _eye_r, 20)
 eye_r = sphere((_eye_x, -_eye_y, 5.35), _eye_r, 20)
-_oc_x = _hx0 + (13.20 - _hx0) * VP["head_len"]
+_oc_x = bx(_hx0 + (13.20 - _hx0) * VP["head_len"])
 ocellus = sphere((_oc_x, 0.0, 6.10), 0.30, 8, (1,1,1))
 # 唇基：头前的方形小片
-_cl_x = _hx0 + (15.35 - _hx0) * VP["head_len"]
+_cl_x = bx(_hx0 + (15.35 - _hx0) * VP["head_len"])
 clypeus = f'sphere(0.95, segs=12) | scale(0.5, {f(1.35*VP["head_w"])}, 1.05) | move({f(_cl_x)}, 0.0, 4.10)' + matop("pron")
 # 上颚：左右各一颗短尖齿，向前下方
-_md_x = _hx0 + (15.55 - _hx0) * VP["head_len"]
+_md_x = bx(_hx0 + (15.55 - _hx0) * VP["head_len"])
 _md_y = 0.62 * VP["head_w"]
 mand_l = f'cone(0.34, 0.06, 1.15, segs=7) | rot(0, 90, 0) | rot(0, 0, -22) | move({f(_md_x)}, {f(_md_y)}, 3.50)' + matop("spine")
 mand_r = f'cone(0.34, 0.06, 1.15, segs=7) | rot(0, 90, 0) | rot(0, 0, 22) | move({f(_md_x)}, {f(-_md_y)}, 3.50)' + matop("spine")
 # 触须（口的附肢，四根短棒）
-_pl_x = _hx0 + (15.2 - _hx0) * VP["head_len"]
+_pl_x = bx(_hx0 + (15.2 - _hx0) * VP["head_len"])
 _pl_y = 1.1 * VP["head_w"]
 palp_l = f"sweep([(0.30*cos(i*2*pi/7), 0.30*sin(i*2*pi/7)) for i in range(7)], [({f(_pl_x)}, {f(_pl_y)}, 3.35), ({f(_pl_x+1.4*VP['head_len'])}, {f(_pl_y+0.6*VP['head_w'])}, 3.05), ({f(_pl_x+2.3*VP['head_len'])}, {f(_pl_y+0.9*VP['head_w'])}, 2.75)], scale_end=0.55) | smooth(40)" + matop("antenna")
 palp_r = f"sweep([(0.30*cos(i*2*pi/7), 0.30*sin(i*2*pi/7)) for i in range(7)], [({f(_pl_x)}, {f(-_pl_y)}, 3.35), ({f(_pl_x+1.4*VP['head_len'])}, {f(-_pl_y-0.6*VP['head_w'])}, 3.05), ({f(_pl_x+2.3*VP['head_len'])}, {f(-_pl_y-0.9*VP['head_w'])}, 2.75)], scale_end=0.55) | smooth(40)" + matop("antenna")
@@ -227,8 +231,8 @@ LEGS_raw = [
 ]
 
 def scale_leg_pt(p, spread=1.0):
-    """腿坐标：Y 随躯干宽度外移，末端再按 leg_spread 外展。"""
-    return (p[0], p[1] * VP["body_w"] * (VP["leg_spread"] * spread), p[2])
+    """腿坐标：X 随体长缩放，Y 随躯干宽度外移，末端再按 leg_spread 外展。"""
+    return (bx(p[0]), p[1] * VP["body_w"] * (VP["leg_spread"] * spread), p[2])
 
 LEGS = [
     (nm,
@@ -347,9 +351,9 @@ def wing(name, side, x0, x1, span0, span1, lift, thick, tip_lift):
         t = i / (n - 1)
         x = x0 + (x1 - x0) * t
         w, h, cz = body_profile(x)
-        env = math.sin(math.pi * (0.06 + 0.94 * t)) ** 0.45
+        env = math.sin(math.pi * (0.10 + 0.80 * t)) ** 0.55
         frac = span0 + (span1 - span0) * (1 - t)
-        frac *= (0.30 + 0.70 * env)
+        frac *= (0.42 + 0.58 * env)
         arc_len = frac * math.pi / 2
         lift_here = lift + tip_lift * (t ** 1.5)
         outer = []
@@ -377,13 +381,40 @@ def wing(name, side, x0, x1, span0, span1, lift, thick, tip_lift):
         "(" + f(x) + ", [" + ", ".join(f"({f(a)}, {f(b)})" for a, b in pts) + "])" for x, pts in stations
     ) + "]) | smooth(55)" + matop("wing")
 
-wing_l = wing("wing_l", 1, -19.9, 5.4, 0.99 * VP["wing_span"], 0.95 * VP["wing_span"], 0.08, 0.46, 0.16)
-wing_r = wing("wing_r", -1, -19.9, 5.4, 0.99 * VP["wing_span"], 0.95 * VP["wing_span"], 0.08, 0.46, 0.16)
+wing_l = wing("wing_l", 1, bx(-19.9), bx(3.6), 0.82 * VP["wing_span"], 0.78 * VP["wing_span"], 0.06, 0.34, 0.10)
+wing_r = wing("wing_r", -1, bx(-19.9), bx(3.6), 0.82 * VP["wing_span"], 0.78 * VP["wing_span"], 0.06, 0.34, 0.10)
 
 # ---------- cerci ----------
 CER_PROF = "[(0.52*cos(i*2*pi/7), 0.52*sin(i*2*pi/7)) for i in range(7)]"
-cer_l = f'sweep({CER_PROF}, bezier([(-20.6, 1.35, 4.95), (-25.5, 2.5, 5.5), (-30.5, 3.4, 5.2), (-34.0, 3.9, 4.6)], segs=20), scale_end=0.32) | smooth(40)' + matop("cerci")
-cer_r = f'sweep({CER_PROF}, bezier([(-20.6, -1.35, 4.95), (-25.5, -2.5, 5.5), (-30.5, -3.4, 5.2), (-34.0, -3.9, 4.6)], segs=20), scale_end=0.32) | smooth(40)' + matop("cerci")
+def cer_parts(sign, suffix):
+    """尾须：4 节短管，节间留 0.14mm 的收缩，形成分节。"""
+    ctrl = [(-20.6, 1.35, 4.95), (-25.5, 2.5, 5.5), (-30.5, 3.4, 5.2), (-34.0, 3.9, 4.6)]
+    out = []
+    N = 4
+    for i in range(N):
+        t0, t1 = i / N, (i + 1) / N
+        p0 = ctrl[0] if i == 0 else catmull(ctrl, t0)
+        p1 = catmull(ctrl, t1)
+        r = 0.52 * (1 - 0.16 * i)
+        out.append((f"cer_{suffix}_{i}",
+                    tube_of([p0, p1], r, 7) + " | smooth(40)" + matop("cerci")))
+    return out
+
+def catmull(ctrl, t):
+    """在 4 点折线上按 t(0..1) 取点（Catmull-Rom 近似）。"""
+    n = len(ctrl) - 1
+    fpos = t * n
+    i = min(int(fpos), n - 1)
+    u = fpos - i
+    p0 = ctrl[max(i - 1, 0)]; p1 = ctrl[i]; p2 = ctrl[i + 1]; p3 = ctrl[min(i + 2, n)]
+    def mix(a, b, c, d):
+        return 0.5 * ((2*b) + (-a + c) * u + (2*a - 5*b + 4*c - d) * u*u + (-a + 3*b - 3*c + d) * u*u*u)
+    return tuple(mix(p0[k], p1[k], p2[k], p3[k]) for k in range(3))
+
+_CER_L = cer_parts(1, "l")
+_CER_R = cer_parts(-1, "r")
+cer_l = _CER_L
+cer_r = _CER_R
 
 # ---------- antennae ----------
 ANT_PROF = "[(0.44*cos(i*2*pi/8), 0.44*sin(i*2*pi/8)) for i in range(8)]"
@@ -422,7 +453,7 @@ def ant_path(sign):
     k = VP["antenna"]
     pts = [base[0]]
     for (x, y, z) in base[1:]:
-        pts.append((base[0][0] + (x - base[0][0]) * k, y * k * sign, base[0][2] + (z - base[0][2]) * k))
+        pts.append((base[0][0] + (bx(x) - base[0][0]) * k, y * k * sign, base[0][2] + (z - base[0][2]) * k))
     return "[" + ", ".join("(" + ", ".join(f(c) for c in p) + ")" for p in pts) + "]"
 
 ant_l = f'sweep({ANT_PROF}, bezier({ant_path(1)}, segs=32), scale_end=0.10) | smooth(55)' + matop("antenna")
@@ -457,8 +488,8 @@ add("ant_l", ant_l)
 add("ant_r", ant_r)
 for _nm, _expr in (ANT_BASE_L + ANT_BASE_R):
     add(_nm, _expr)
-add("cer_l", cer_l)
-add("cer_r", cer_r)
+for _nm, _expr in (cer_l + cer_r):
+    add(_nm, _expr)
 for (nm, expr) in leg_parts:
     add(nm, expr)
 
