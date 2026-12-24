@@ -146,6 +146,19 @@ body_st_raw = [
  (  9.2, 3.42, 2.92, 4.66)
 ]
 body_st = [(x, bw(w), bh(h), cz) for (x, w, h, cz) in body_st_raw]
+
+# 腹部分节：沿 X 加一段平滑正弦调制，让体表有连续的起伏（而不是"站间突变"的沟）
+def _abd_modulate(x):
+    """只在腹部区间（x 从 -20 到 0）生效，越靠尾部越细。"""
+    if x > 0.5 or x < -21.0:
+        return 1.0
+    t = (x + 20.0) / 20.5          # 0(尾) .. 1(前)
+    # 4 个节间：相位随 x 推进；振幅在两端为 0
+    phase = (x + 20.5) / 3.6 * 2 * math.pi
+    amp = 0.075 * math.sin(math.pi * min(1.0, max(0.0, t)) ** 0.7)
+    return 1.0 - amp * (0.5 - 0.5 * math.cos(phase))
+
+body_st = [(x, w * _abd_modulate(x), h * _abd_modulate(x), cz) for (x, w, h, cz) in body_st]
 body = loft_stations(body_st, 24) + " | smooth(40)" + matop("body")
 
 # ---------- pronotum (saddle plate over thorax) ----------
@@ -343,9 +356,15 @@ def wing(name, side, x0, x1, span0, span1, lift, thick, tip_lift):
         inner = []
         for k in range(k_arc):
             th = arc_len * (k / (k_arc - 1))
+            u = k / (k_arc - 1)
             # 叶片形厚度：弧两端收薄但不为零（否则内外表面重合导致自交）
-            edge = math.sin(math.pi * (0.03 + 0.94 * k / (k_arc - 1))) ** 0.6
-            off = thick * (0.02 + 0.98 * edge)
+            edge = math.sin(math.pi * (0.03 + 0.94 * u)) ** 0.6
+            # 纵脉：在固定的弧向位置叠加窄高斯凸脊，沿体轴贯通 -> 看起来像翅脉
+            vein = 0.0
+            for vk, amp in ((0.30, 0.55), (0.52, 1.0), (0.72, 1.0), (0.90, 0.8)):
+                d = u - vk
+                vein += amp * math.exp(-(d * d) / (2 * 0.0011))
+            off = thick * (0.02 + 0.98 * edge) * (1.0 + 0.26 * vein)
             sy = math.sin(th) * (w + off)
             sz = cz + math.cos(th) * (h + off) + lift_here
             sy2 = math.sin(th) * w
@@ -384,9 +403,7 @@ ant_r = f'sweep({ANT_PROF}, bezier({ant_path(-1)}, segs=32), scale_end=0.10) | s
 body = body + ' | rot(0, 90, 0)'
 
 # ── 腹部节间棱线：三条细环模拟分节
-abd_ring_a = "torus(4.06, 0.055, segs=30, rings=5) | scale(1, 1, 0.86) | rot(0, 90, 0) | move(-9.4, 0, 4.72)" + matop("spine")
-abd_ring_b = "torus(4.62, 0.055, segs=30, rings=5) | scale(1, 1, 0.86) | rot(0, 90, 0) | move(-6.3, 0, 4.72)" + matop("spine")
-abd_ring_c = "torus(4.72, 0.055, segs=30, rings=5) | scale(1, 1, 0.86) | rot(0, 90, 0) | move(-3.4, 0, 4.72)" + matop("spine")
+# 腹节凹陷已直接建进 body 的 loft 截面（见 body_st 的收缩站），不再额外贴环
 
 parts = []
 # body 已在 X 轴；其余的 loft/sweep 都按世界坐标直接构建
@@ -399,9 +416,7 @@ add("head", head + " | rot(0, 90, 0)")
 add("eye_l", eye_l)
 add("eye_r", eye_r)
 add("ocellus", ocellus)
-add("abd_ring_a", abd_ring_a)
-add("abd_ring_b", abd_ring_b)
-add("abd_ring_c", abd_ring_c)
+
 add("clypeus", clypeus)
 add("mand_l", mand_l)
 add("mand_r", mand_r)
