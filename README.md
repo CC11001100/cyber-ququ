@@ -270,9 +270,13 @@ scripts/render.js  Playwright 截图自检
 ## 验证
 
 ```bash
-npm test                # 冒烟（17 项）+ 平衡性回归
-node scripts/render.js /tmp   # 需要先 npm start；用 headless Chromium 截图并检查页面错误
+npm test                # 冒烟（19 项）+ 平衡性回归
+node scripts/render.js /tmp        # 需要先 npm start；截图并检查页面错误
+npm run anim                       # 动画自检：验证腿在动、三角步态反相、技能姿态到位
 ```
+
+`npm run anim` 专门拦「静默失效」——部件改名后动画找不到目标、或某姿态值恒为 0
+这类不报错但画面是死的问题（曾经真的发生过：六条腿整整几轮都没动过）。
 
 实测数据（20 局/格，固定种子 1..20）：
 

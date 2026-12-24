@@ -8,6 +8,7 @@
     "start": "node server/index.mjs",
     "dev": "node server/index.mjs",
     "smoke": "node scripts/smoke.mjs",
+    "anim": "node scripts/animation-check.mjs",
     "balance": "node scripts/balance.mjs",
     "test": "node scripts/smoke.mjs && node scripts/balance.mjs"
   },

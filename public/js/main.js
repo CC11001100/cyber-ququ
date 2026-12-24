@@ -10,6 +10,13 @@ import { initAudio, resumeAudio, setAudioEnabled, audioEnabled, sfx } from './au
 
 const MODEL_EXTENT_X = 0.05;
 const SKILL_KEYS = { Digit1: 'bump', Digit2: 'charge', Digit3: 'swipe', Digit4: 'guard' };
+// 各技能三阶段时长（毫秒），与服务端 src/skills.mjs 保持一致
+const SKILL_TIMING = {
+  bump: { windup: 90, active: 60, recover: 100 },
+  charge: { windup: 260, active: 120, recover: 300 },
+  swipe: { windup: 150, active: 80, recover: 240 },
+  guard: { windup: 120, active: 90, recover: 260 },
+};
 
 const client = new QuquClient();
 const canvas = document.getElementById('stage');
@@ -212,8 +219,20 @@ function updateVisuals(dt) {
     animateLegs(rig.meshes, rig.legPhase, rig.speed01, f.fallen);
     animateAntennae(rig.meshes, now, 0.6 + (1 - f.hpPct / 100) * 1.6);
 
-    // 本地事件驱动的动作（比 30Hz 快照更及时），1.2s 后过期
-    if (rig.action && performance.now() - (rig.action.at || 0) > 1200) rig.action = null;
+    // 本地事件驱动的动作（比 30Hz 快照更及时），按技能时序推算阶段并自动过期
+    let localPhase = null;
+    if (rig.action) {
+      const elapsed = performance.now() - (rig.action.at || 0);
+      const t = rig.action.timing;
+      if (t) {
+        if (elapsed < t.windup) localPhase = 'windup';
+        else if (elapsed < t.windup + t.active) localPhase = 'active';
+        else if (elapsed < t.windup + t.active + t.recover) localPhase = 'recover';
+        else rig.action = null;
+      } else if (elapsed > 1200) {
+        rig.action = null;
+      }
+    }
     const actionId = f.action?.id || rig.action?.id || null;
 
     let spreadTarget = 0;        // 静止收拢贴背
@@ -230,16 +249,35 @@ function updateVisuals(dt) {
     rig.wingPhase += dt * 2 * Math.PI * 14;
     setWingSpread(rig.meshes, rig.wingSpread, rig.wingFan + flutter, rig.pivotGroups);
 
+    // 冲撞的三段式姿态：蓄力(压低+后仰) → 冲刺(前倾) → 恢复(回正)
     let pitchTarget = 0;
-    if (actionId === 'charge' && f.action) {
-      pitchTarget = f.action.phase === 'windup' ? -0.2 : 0.28;
+    let crouchTarget = 0;   // 身体下沉量（米）
+    let squashTarget = 1;   // 前后挤压（1 = 原尺寸）
+    const phase = f.action?.phase || localPhase;
+    if (actionId === 'charge' && phase) {
+      if (phase === 'windup') {
+        pitchTarget = -0.26;    // 后仰蓄力
+        crouchTarget = -0.0016; // 压低身体
+        squashTarget = 0.94;    // 缩短，像弹簧压缩
+      } else if (phase === 'active') {
+        pitchTarget = 0.42;     // 前倾冲刺（比之前 0.28 更明显）
+        crouchTarget = 0.0004;
+        squashTarget = 1.07;    // 拉长
+      } else {
+        pitchTarget = 0.06;     // 恢复期轻微前倾
+      }
     }
     if (actionId === 'guard') pitchTarget = -0.07;
     rig.fallenPose += ((f.fallen ? 1 : 0) - rig.fallenPose) * Math.min(1, dt * 4.5);
-    rig.pitch += (pitchTarget - rig.pitch) * Math.min(1, dt * 12);
+    rig.pitch += (pitchTarget - rig.pitch) * Math.min(1, dt * 14);
+    rig.crouch = (rig.crouch || 0) + (crouchTarget - (rig.crouch || 0)) * Math.min(1, dt * 12);
+    rig.squash = (rig.squash || 1) + (squashTarget - (rig.squash || 1)) * Math.min(1, dt * 12);
     rig.pitchGroup.rotation.x = rig.pitch + rig.fallenPose * Math.PI * 0.5;
     rig.pitchGroup.rotation.z = rig.fallenPose * 0.16;
-    rig.pitchGroup.position.y = rig.fallenPose * 0.0006;
+    rig.pitchGroup.position.y = rig.fallenPose * 0.0006 + (rig.crouch || 0);
+    rig.pitchGroup.scale.z = (rig.squash || 1);
+    rig.localPhase = localPhase;
+    rig.actionPhase = phase || null;
 
     if (rig.flash > 0) {
       rig.flash = Math.max(0, rig.flash - dt * 7);
@@ -352,7 +390,13 @@ function onEvent(evt) {
     case 'skill_start': {
       const rig = fighters[p.side];
       if (!rig) break;
-      rig.action = { id: p.skill.id, at: performance.now() };
+      // 同时记下技能时序，渲染层可据此推算 windup/active/recover 阶段
+      // （不依赖 30Hz 快照的到达时机，动画响应更及时）
+      rig.action = {
+        id: p.skill.id,
+        at: performance.now(),
+        timing: SKILL_TIMING[p.skill.id] || null,
+      };
       const id = p.skill.id;
       if (id === 'guard') sfx.guard();
       else if (id === 'charge') sfx.dash();
