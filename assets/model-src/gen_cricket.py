@@ -163,12 +163,12 @@ body = loft_stations(body_st, 24) + " | smooth(40)" + matop("body")
 
 # ---------- pronotum (saddle plate over thorax) ----------
 pron_st = [
- (2.0, 4.30, 3.70, 4.62),
- (3.6, 4.72, 4.05, 4.60),
- (5.2, 4.72, 4.08, 4.66),
- (6.8, 4.30, 3.75, 4.85),
- (8.2, 3.72, 3.28, 5.10),
- (9.0, 3.30, 2.85, 5.30)
+ (2.0, 4.32, 3.72, 4.62),
+ (3.6, 4.76, 4.08, 4.60),
+ (5.2, 4.80, 4.14, 4.68),
+ (6.8, 4.44, 3.90, 4.92),
+ (8.2, 3.98, 3.52, 5.20),
+ (9.2, 3.44, 3.00, 5.42)
 ]
 pron_st = [(x, bw(w), bh(h), cz) for (x, w, h, cz) in pron_st]
 pron = loft_stations(pron_st, 22) + " | smooth(40)" + matop("pron")
@@ -176,9 +176,9 @@ pron = loft_stations(pron_st, 22) + " | smooth(40)" + matop("pron")
 # ---------- head ----------
 head_st_raw = [
  ( 8.2, 2.10, 1.90, 5.15),
- ( 9.4, 3.05, 2.75, 5.20),
- (10.6, 3.55, 3.15, 5.10),
- (12.0, 3.65, 3.20, 4.90),
+ ( 9.4, 3.15, 2.60, 5.10),
+ (10.6, 3.72, 2.88, 5.00),
+ (12.0, 3.84, 2.92, 4.84),
  (13.3, 3.35, 2.90, 4.70),
  (14.4, 2.55, 2.15, 4.50),
  (15.2, 1.55, 1.25, 4.30),
@@ -195,8 +195,8 @@ def sphere(loc, r, segs=14, sq=(1,1,1.1), mat="eye"):
             f" | move({loc[0]}, {loc[1]}, {loc[2]})" + matop(mat))
 
 _eye_x = _hx0 + (12.55 - _hx0) * VP["head_len"]
-_eye_y = 3.10 * VP["head_w"]
-_eye_r = 1.28 * ((VP["head_w"] + VP["head_h"]) / 2) ** 0.5
+_eye_y = 2.78 * VP["head_w"]
+_eye_r = 1.12 * ((VP["head_w"] + VP["head_h"]) / 2) ** 0.5
 eye_l = sphere((_eye_x, _eye_y, 5.35), _eye_r, 20)
 eye_r = sphere((_eye_x, -_eye_y, 5.35), _eye_r, 20)
 _oc_x = _hx0 + (13.20 - _hx0) * VP["head_len"]
@@ -221,9 +221,9 @@ palp_r = f"sweep([(0.30*cos(i*2*pi/7), 0.30*sin(i*2*pi/7)) for i in range(7)], [
 LEGS_raw = [
   # name, coxa(体侧起点), knee, ankle, toe, r_coxa, r_femur, r_tibia
   # 前腿短，向前外下垂；中腿向两侧摊开；后腿是跳跃腿，股节抬到背部高度
-  ("fore", (10.2,  2.80, 2.60), (13.6,  6.30, 3.90), (16.4,  8.60, 0.72), (17.2,  9.30, 0.14), 0.74, 0.86, 0.32),
-  ("mid",  ( 2.4,  4.45, 2.60), ( 3.2, 10.70, 4.20), ( 1.8, 12.90, 0.70), ( 1.7, 13.60, 0.14), 0.82, 0.98, 0.34),
-  ("hind", (-7.2,  4.40, 4.50), (-13.8,  6.60, 7.90), (-12.2,  7.60, 0.68), (-11.6,  8.20, 0.14), 0.96, 1.24, 0.32),
+  ("fore", (10.2,  2.80, 2.55), (13.8,  5.00, 3.10), (16.6,  6.10, 0.70), (17.4,  6.55, 0.14), 0.74, 0.86, 0.32),
+  ("mid",  ( 2.4,  4.30, 2.40), ( 3.0,  8.20, 2.90), ( 1.6,  9.70, 0.66), ( 1.5, 10.20, 0.14), 0.82, 0.96, 0.34),
+  ("hind", (-7.2,  4.40, 4.20), (-14.4,  5.00, 5.30), (-12.6,  6.10, 0.66), (-12.0,  6.55, 0.14), 0.96, 1.20, 0.32),
 ]
 
 def scale_leg_pt(p, spread=1.0):
@@ -387,13 +387,42 @@ cer_r = f'sweep({CER_PROF}, bezier([(-20.6, -1.35, 4.95), (-25.5, -2.5, 5.5), (-
 
 # ---------- antennae ----------
 ANT_PROF = "[(0.44*cos(i*2*pi/8), 0.44*sin(i*2*pi/8)) for i in range(8)]"
+# ---------- 触角基部（梗节 + 柄节） ----------
+# 真实蛐蛐：触角从头顶两个小窝伸出，先有一节粗短的梗节(scapus)朝向斜上，
+# 接一节更粗的柄节(pedicel)，然后才是细长的鞭节。之前触角直接从头顶冒出，缺结构。
+def antenna_base(name, side):
+    """返回 (partName, expr)：梗节锥台 + 柄节球 + 头顶触角窝。"""
+    _bx = _hx0 + (13.9 - _hx0) * VP["head_len"]
+    _by = 1.55 * VP["head_w"] * side
+    _bz = 6.25
+
+    # 触角窝：头表面一处小凹（用一个深色小盘暗示孔洞）
+    socket = (f"sphere({f(0.42*VP['head_w'])}, segs=10, rings=6) | scale(1, 1, 0.45)"
+              f" | move({f(_bx)}, {f(_by)}, {f(_bz-0.05)})" + matop("spine"))
+
+    # 梗节：短而粗的锥台，斜向前上
+    sc_p1 = (_bx, _by, _bz)
+    sc_p2 = (_bx + 0.30, 1.72 * side * VP["head_w"], _bz + 0.52)
+    _mid = blend_pts(sc_p1, sc_p2, 0.5)
+    scape = tube_of([sc_p1, _mid, sc_p2], 0.30 * VP["head_w"] * 1.6, 9) + matop("antenna")
+
+    # 柄节：比梗节更粗一点的小球/短柱
+    pd_c = (sc_p2[0] + 0.18, sc_p2[1] + 0.10 * side, sc_p2[2] + 0.30)
+    pedicel = (f"sphere({f(0.30*VP['head_w'])}, segs=10, rings=7) | scale(1.20, 1.0, 0.85)"
+               f" | move({f(pd_c[0])}, {f(pd_c[1])}, {f(pd_c[2])})" + matop("antenna"))
+    return [(f"{name}_socket", socket), (f"{name}_scape", scape), (f"{name}_pedicel", pedicel)], pd_c
+
+ANT_BASE_L, ANT_START_L = antenna_base("antbase_l", 1)
+ANT_BASE_R, ANT_START_R = antenna_base("antbase_r", -1)
+
 def ant_path(sign):
-    """触角控制点：从头部末端出发，长度按品种缩放（首点固定，其余按倍率外推）。"""
-    base = [(14.0, 1.20, 6.20), (19.5, 4.5, 9.6), (25.0, 7.5, 12.0), (31.0, 9.0, 12.8), (36.0, 8.6, 11.6)]
+    """触角控制点：从柄节末端出发，长度按品种缩放（首点固定，其余按倍率外推）。"""
+    sx, sy, sz = (ANT_START_L if sign > 0 else ANT_START_R)
+    base = [(sx, sy, sz), (19.5, 4.5, 9.6), (25.0, 7.5, 12.0), (31.0, 9.0, 12.8), (36.0, 8.6, 11.6)]
     k = VP["antenna"]
     pts = [base[0]]
     for (x, y, z) in base[1:]:
-        pts.append((14.0 + (x - 14.0) * k, y * k * sign, 6.20 + (z - 6.20) * k))
+        pts.append((base[0][0] + (x - base[0][0]) * k, y * k * sign, base[0][2] + (z - base[0][2]) * k))
     return "[" + ", ".join("(" + ", ".join(f(c) for c in p) + ")" for p in pts) + "]"
 
 ant_l = f'sweep({ANT_PROF}, bezier({ant_path(1)}, segs=32), scale_end=0.10) | smooth(55)' + matop("antenna")
@@ -426,6 +455,8 @@ add("wing_l", wing_l + " | rot(0, 90, 0)")
 add("wing_r", wing_r + " | rot(0, 90, 0)")
 add("ant_l", ant_l)
 add("ant_r", ant_r)
+for _nm, _expr in (ANT_BASE_L + ANT_BASE_R):
+    add(_nm, _expr)
 add("cer_l", cer_l)
 add("cer_r", cer_r)
 for (nm, expr) in leg_parts:
