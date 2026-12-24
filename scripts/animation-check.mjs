@@ -215,7 +215,7 @@ await settle();
 const pitchRest = await page.evaluate(() => +window.__dbg.fighters.A.pitch.toFixed(3));
 // 采样与触发并行：先起采样循环，再发技能，确保能抓到只有 260ms 的蓄力段
 const phases = await page.evaluate(async () => {
-  const out = { windup: null, active: null, samples: 0 };
+  const out = { windup: null, active: null, samples: 0, windupFrames: 0 };
   const sampleOnce = () => {
     const rig = window.__dbg.fighters.A;
     const snap = window.__dbg.hud?.lastSnapshot?.fighters?.find((x) => x.side === 'A');
@@ -224,15 +224,18 @@ const phases = await page.evaluate(async () => {
     const p = +rig.pitch.toFixed(3);
     out.samples += 1;
     if (id === 'charge') {
-      if (ph === 'windup' && (out.windup === null || p < out.windup)) out.windup = p;
+      if (ph === 'windup') {
+        out.windupFrames += 1;
+        if (out.windup === null || p < out.windup) out.windup = p;
+      }
       if (ph === 'active' && (out.active === null || p > out.active)) out.active = p;
     }
   };
   // 先空转几帧，然后发技能（在页面内发，避免跨页延迟）
   const loop = (async () => {
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 110; i++) {
       sampleOnce();
-      await new Promise((r) => setTimeout(r, 12));
+      await new Promise((r) => setTimeout(r, 8));
     }
   })();
   await new Promise((r) => setTimeout(r, 30));
@@ -247,7 +250,7 @@ const phases = await page.evaluate(async () => {
 record(
   '冲撞蓄力阶段身体后仰',
   phases.windup !== null && phases.windup < -0.04,
-  `rest=${pitchRest} windup=${phases.windup} (${phases.samples} 采样)`
+  `rest=${pitchRest} windup=${phases.windup}（其中蓄力帧 ${phases.windupFrames ?? 0} 个 / 共 ${phases.samples} 采样）`
 );
 record(
   '冲撞冲刺阶段身体前倾',

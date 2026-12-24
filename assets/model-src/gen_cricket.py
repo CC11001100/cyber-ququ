@@ -218,6 +218,20 @@ _hx0 = 8.2
 head_st = [(bx(_hx0 + (x - _hx0) * VP["head_len"]), hw(w), hh(h), cz) for (x, w, h, cz) in head_st_raw]
 head = loft_stations(head_st, 20) + " | smooth(45)" + matop("head")
 
+# ---------- cervix（颈部膜） ----------
+# 真实蟋蟀：头与前胸之间有一圈可伸缩的颈部膜。当前头与胸只重叠 0.94mm，
+# 视觉上是"硬接"。加一段略细、带两道环状皱的过渡体。
+neck_st_raw = [
+ (7.4,  2.30, 1.98, 5.02),
+ (7.9,  2.06, 1.80, 5.04),
+ (8.2,  2.14, 1.86, 5.06),
+ (8.55, 1.98, 1.74, 5.08),
+ (8.9,  2.10, 1.84, 5.10),
+ (9.3,  2.36, 2.04, 5.12)
+]
+neck_st = [(bx(x), bw(w), bh(h), cz) for (x, w, h, cz) in neck_st_raw]
+neck = loft_stations(neck_st, 20) + " | smooth(38)" + matop("spine")
+
 # ---------- eyes / ocelli ----------
 def sphere(loc, r, segs=14, sq=(1,1,1.1), mat="eye"):
     return (f"sphere({f(r)}, segs={segs}) | scale({sq[0]}, {sq[1]}, {sq[2]})"
@@ -497,6 +511,7 @@ def add(name, expr):
 
 add("body", body)
 add("pronotum", pron + " | rot(0, 90, 0)")
+add("neck", neck + " | rot(0, 90, 0)")
 add("head", head + " | rot(0, 90, 0)")
 add("eye_l", eye_l)
 add("eye_r", eye_r)

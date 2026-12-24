@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { createApp } from '../server/index.mjs';
 import { WebSocket } from 'ws';
+import { readGltfPartBounds, boundsSizeMm, gltfNodeNames } from './lib/gltf-bounds.mjs';
 
 const results = [];
 function check(name, fn) {
@@ -275,6 +276,51 @@ check('模型部件命名完整（腿部动画依赖这些名字）', async () =
   }
   const missing = required.filter((n) => !names.has(n));
   assert.equal(missing.length, 0, `GLB 缺少部件：${missing.slice(0, 6).join(', ')}`);
+});
+
+check('模型比例合理（像蛐蛐而不是别的虫子）', async () => {
+  // 把「长得像蛐蛐」变成可回归的断言。真实蟋蟀的比例区间：
+  //   体长 / 体宽 ≈ 2.5~4.5、头宽 / 胸宽 ≈ 0.5~0.85、头长 / 体长 ≈ 0.15~0.35
+  // 偏离这些区间通常意味着建模改坏了（例如头做得比胸还大）。
+  for (const variant of ['tiger', 'assassin']) {
+    const res = await fetch(`${url}/assets/models/cricket_${variant}.glb`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    const b = readGltfPartBounds(buf, ['body', 'head', 'pronotum', 'neck']);
+    assert.ok(b.body, `${variant}: 缺少 body`);
+    assert.ok(b.head, `${variant}: 缺少 head`);
+    assert.ok(b.neck, `${variant}: 缺少 neck（头胸之间的过渡）`);
+
+    const [bodyLen, bodyW] = boundsSizeMm(b.body);
+    const [headLen, headW] = boundsSizeMm(b.head);
+    const aspect = bodyLen / bodyW;
+    const headWide = headW / bodyW;
+    const headLong = headLen / bodyLen;
+
+    assert.ok(aspect > 2.2 && aspect < 5.0, `${variant}: 体长宽比 ${aspect.toFixed(2)} 不在 2.2~5.0`);
+    assert.ok(headWide > 0.45 && headWide < 0.9, `${variant}: 头宽/胸宽 ${headWide.toFixed(2)} 不在 0.45~0.9`);
+    assert.ok(headLong > 0.12 && headLong < 0.4, `${variant}: 头长/体长 ${headLong.toFixed(2)} 不在 0.12~0.4`);
+
+    // 头必须嵌进前胸/颈部区间（不能头身分离）
+    const neckMaxX = b.neck.max[0];
+    const headMinX = b.head.min[0];
+    assert.ok(headMinX <= neckMaxX + 0.001, `${variant}: 头与前胸未衔接（head.minX=${headMinX} neck.maxX=${neckMaxX}）`);
+  }
+});
+
+check('两颗模型剪影可区分（体长宽比差异 > 15%）', async () => {
+  const read = async (v) => {
+    const res = await fetch(`${url}/assets/models/cricket_${v}.glb`);
+    return Buffer.from(await res.arrayBuffer());
+  };
+  const ratio = (buf) => {
+    const b = readGltfPartBounds(buf, ['body']);
+    const [len, w] = boundsSizeMm(b.body);
+    return len / w;
+  };
+  const rTiger = ratio(await read('tiger'));
+  const rAssassin = ratio(await read('assassin'));
+  const diff = Math.abs(rTiger - rAssassin) / Math.min(rTiger, rAssassin);
+  assert.ok(diff > 0.15, `两款剪影差异只有 ${(diff * 100).toFixed(1)}%（要求 >15%）：tiger ${rTiger.toFixed(2)} vs assassin ${rAssassin.toFixed(2)}`);
 });
 
 check('未知端点返回 404 JSON', async () => {
