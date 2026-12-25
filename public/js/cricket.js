@@ -22,6 +22,9 @@ const MATERIAL_RULES = {
   cerci:    { role: 'body',   shade: 0.66, rough: 0.78, metal: 0.02 },
   leg:      { role: 'body',   shade: 0.72, rough: 0.74, metal: 0.04 },
   wing:     { role: 'wing',   shade: 1.00, rough: 0.42, metal: 0.22, bump: 'wing', gloss: 0.7 },
+  // 眼缘：复眼与头壳之间的交界圈。比体色略亮 + 低粗糙度，游戏尺度下这圈
+  // 高光就是"眼睛有眼眶"的唯一线索（全暗色会被头壳的阴影吞掉）
+  rim:      { role: 'body',   shade: 1.18, rough: 0.30, metal: 0.22, gloss: 0.75 },
 };
 
 function ruleFor(partName) {
@@ -30,9 +33,14 @@ function ruleFor(partName) {
   const n = String(partName || '');
   if (/^(coxa|femur|knee|tibia|ankle|tarsus|spur)_/.test(n)) return MATERIAL_RULES.leg;
   if (/^abd_ring_/.test(n)) return MATERIAL_RULES.spine;
-  if (n === 'clypeus' || n === 'mand_l' || n === 'mand_r') return MATERIAL_RULES.pron;
-  if (n === 'palp_l' || n === 'palp_r') return MATERIAL_RULES.antenna;
-  if (n === 'ocellus') return MATERIAL_RULES.eye;
+  // 口器：上颚(基节/齿尖)、唇基(后片/前片)是硬化深色片
+  if (/^(mand_|clypeus)/.test(n)) return MATERIAL_RULES.pron;
+  // 下颚须 / 下唇须：触角式细长附肢
+  if (/^(palp_|lab_)/.test(n)) return MATERIAL_RULES.antenna;
+  // 眼缘环：复眼外的那圈暗色边
+  if (/^eye_rim_/.test(n)) return MATERIAL_RULES.rim;
+  // 单眼：三颗小珠，与复眼同材质
+  if (/^ocellus/.test(n)) return MATERIAL_RULES.eye;
   return MATERIAL_RULES[base] || MATERIAL_RULES.body;
 }
 
@@ -214,7 +222,7 @@ function buildRig(template, palette, scale) {
   const outlineParts = [];
   // 只给"剪影相关"的部件做描边：躯干/头/翅/背板决定轮廓，
   // 腿和触角太细（描边只会变成一团黑），跳过可省约 60% 的额外几何。
-  const OUTLINE_PARTS = /^(body|head|pronotum|neck|wing_|clypeus|abd_)/;
+  const OUTLINE_PARTS = /^(body|head|pronotum|neck|wing_|clypeus|mand_|abd_)/;
   for (const part of template.parts) {
     if (!OUTLINE_PARTS.test(part.name)) continue;
     const base = part.geometry;

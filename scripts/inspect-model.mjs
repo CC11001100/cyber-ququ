@@ -6,7 +6,9 @@ import { chromium } from 'playwright';
 const model = process.argv[2] || '/assets/models/cricket_tiger.glb';
 const outPrefix = process.argv[3] || '/tmp/ququ-model';
 const base = process.env.INSPECT_BASE || 'http://127.0.0.1:8787';
-const views = ['iso', 'side', 'top', 'front', 'head'];
+const views = ['iso', 'side', 'top', 'front', 'head', 'face'];
+// face：正对脸略低，口器（上颚开口/唇基双片/须节）只有这个角度看得清
+const zoomOf = (v) => (v === 'face' ? 0.34 : v === 'head' ? 1.25 : 1.25);
 
 const browser = await chromium.launch({
   headless: true,
@@ -19,7 +21,9 @@ page.on('pageerror', (e) => errors.push(e.message));
 let tris = null;
 let size = null;
 for (const v of views) {
-  await page.goto(`${base}/__insp?model=${encodeURIComponent(model)}&view=${v}`, { waitUntil: 'load' });
+  const q = new URLSearchParams({ model, view: v, zoom: String(zoomOf(v)) });
+  if (v === 'face' || v === 'head') q.set('target', 'head');
+  await page.goto(`${base}/__insp?${q}`, { waitUntil: 'load' });
   await page.waitForFunction(() => window.__ready, null, { timeout: 20000 });
   if (!tris) {
     tris = await page.evaluate(() => window.__tris);

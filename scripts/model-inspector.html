@@ -42,13 +42,37 @@ const views = {
   front: [1.0, 0.18, 0.0],
   back:  [-1.0, 0.2, 0.15],
   head:  [0.55, 0.32, 0.42],
+  // face：正对脸、略低于头中心 —— 口器（上颚开口/唇基/须）只有从这个角度才看得清
+  face:  [1.0, -0.06, 0.0],
 };
 const view = params.get('view') || 'iso';
 const dist = size.length() * (parseFloat(params.get('zoom'))||1.25);
 const dir = views[view] || views.iso;
 const v = new THREE.Vector3(...dir).normalize();
-cam.position.copy(center).addScaledVector(v, dist);
-cam.lookAt(center);
+// hide=regex：按部件名隐藏（逗号分隔多个正则），用于二分定位异常色块
+const hide = params.get('hide');
+if (hide) {
+  const pats = hide.split(',').map((s) => new RegExp(s));
+  root.traverse((o) => {
+    if (o.isMesh && pats.some((p) => p.test(o.name))) o.visible = false;
+  });
+}
+// only=regex：只显示匹配的部件（逗号分隔多个正则）
+const only = params.get('only');
+if (only) {
+  const pats = only.split(',').map((s) => new RegExp(s));
+  root.traverse((o) => {
+    if (o.isMesh && !pats.some((p) => p.test(o.name))) o.visible = false;
+  });
+}
+// target=head：把相机对准头部件包围盒中心（头部特写用；默认对准整模中心）
+let look = center;
+if (params.get('target') === 'head') {
+  const headNode = root.getObjectByName('head');
+  if (headNode) look = new THREE.Box3().setFromObject(headNode).getCenter(new THREE.Vector3());
+}
+cam.position.copy(look).addScaledVector(v, dist);
+cam.lookAt(look);
 renderer.render(scene, cam);
 window.__ready = true;
 window.__size = size.toArray();

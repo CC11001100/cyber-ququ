@@ -250,11 +250,20 @@ for (let i = 0; i < 12; i++) {
   await page.waitForTimeout(80);
 }
 const median = (xs) => xs.slice().sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+// 位置也用 12 帧中位：相机对 mid 的跟踪是滞后 lerp，低帧率掉队时那一帧蛐蛐会
+// 被推到画面边缘（实测 A=58%,91.3% B=30%,93.6% 直接压线误报）。中位能反映
+// 稳态构图，同时保留"构图真的把蛐蛐挤出安全区"这类真缺陷的检测力。
 const framing = {
   bodyPx: Math.round(median(framingSamples.map((s) => s.bodyPx))),
   dist: median(framingSamples.map((s) => s.dist)),
-  A: framingSamples[framingSamples.length - 1].A,
-  B: framingSamples[framingSamples.length - 1].B,
+  A: {
+    x: median(framingSamples.map((s) => s.A.x)),
+    y: median(framingSamples.map((s) => s.A.y)),
+  },
+  B: {
+    x: median(framingSamples.map((s) => s.B.x)),
+    y: median(framingSamples.map((s) => s.B.y)),
+  },
 };
 record(
   '蛐蛐在画面里足够大（≥ 195px @900p，分开状态）',

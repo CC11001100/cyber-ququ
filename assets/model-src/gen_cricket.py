@@ -97,15 +97,26 @@ MAT = {
  "head":   ("(0.60,0.58,0.56)", "0.68", "0.05"),
  "pron":   ("(0.55,0.53,0.51)", "0.52", "0.14"),
  "eye":    ("(0.030,0.026,0.024)", "0.10", "0.40"),
+ "rim":    ("(0.46,0.44,0.42)", "0.30", "0.22"),
  "antenna":("(0.44,0.42,0.40)", "0.74", "0.03"),
  "wing":   ("(0.78,0.76,0.72)", "0.40", "0.26"),
  "leg":    ("(0.48,0.46,0.44)", "0.76", "0.03"),
  "spine":  ("(0.30,0.28,0.26)", "0.80", "0.02"),
+ "tooth":  ("(0.16,0.14,0.12)", "0.30", "0.34"),
  "cerci":  ("(0.36,0.34,0.32)", "0.76", "0.03"),
 }
 def matop(name):
     c,r,m = MAT[name]
     return f' | mat("{name}", color={c}, roughness={r}, metallic={m})'
+
+def blend_pts(a, b, t=0.28):
+    """在两段之间插入过渡点，让路径更顺。"""
+    return tuple(a[i] + (b[i]-a[i])*t for i in range(3))
+
+def tube_of(pts, r, segs=12):
+    """沿折线扫出的等径管（头部上颚/触须与腿部共用）。"""
+    path = "[" + ", ".join("(" + ", ".join(f(c) for c in p) + ")" for p in pts) + "]"
+    return f"tube({path}, r={f(r)}, segs={segs})"
 
 # ---------- 品种参数 ----------
 # 重型 = 宽厚、腿粗、触角短、头方；轻量 = 窄扁、腿细长、触角长、头小
@@ -237,26 +248,198 @@ def sphere(loc, r, segs=14, sq=(1,1,1.1), mat="eye"):
     return (f"sphere({f(r)}, segs={segs}) | scale({sq[0]}, {sq[1]}, {sq[2]})"
             f" | move({loc[0]}, {loc[1]}, {loc[2]})" + matop(mat))
 
-_eye_x = bx(_hx0 + (12.55 - _hx0) * VP["head_len"])
-_eye_y = 2.78 * VP["head_w"]
-_eye_r = 1.12 * ((VP["head_w"] + VP["head_h"]) / 2) ** 0.5
-eye_l = sphere((_eye_x, _eye_y, 5.35), _eye_r, 20)
-eye_r = sphere((_eye_x, -_eye_y, 5.35), _eye_r, 20)
-_oc_x = bx(_hx0 + (13.20 - _hx0) * VP["head_len"])
-ocellus = sphere((_oc_x, 0.0, 6.10), 0.30, 8, (1,1,1))
-# 唇基：头前的方形小片
+def head_half_width(x, z):
+    """头壳在 (x, z) 处的体侧半宽 y（椭圆截面求值，随品种缩放生效）。
+
+    贴头壳表面的部件（复眼、眼缘）必须按真实表面定位：写死 y/z 常量时，
+    tiger 与 assassin 的头型倍率不同，同一个常量会让眼珠陷进壳里或浮在半空。
+    """
+    st = head_st
+    if x <= st[0][0]:
+        w, h, cz = st[0][1], st[0][2], st[0][3]
+    elif x >= st[-1][0]:
+        w, h, cz = st[-1][1], st[-1][2], st[-1][3]
+    else:
+        w = h = cz = None
+        for i in range(len(st) - 1):
+            x0, w0, h0, c0 = st[i]
+            x1, w1, h1, c1 = st[i + 1]
+            if x0 <= x <= x1:
+                t = (x - x0) / (x1 - x0) if x1 > x0 else 0.0
+                w = w0 + (w1 - w0) * t
+                h = h0 + (h1 - h0) * t
+                cz = c0 + (c1 - c0) * t
+                break
+    k = (z - cz) / h if h else 0.0
+    return w * math.sqrt(max(0.0, 1.0 - min(1.0, k * k)))
+
+
+def head_top(x, y=0.0):
+    """头壳在 (x, y) 处的顶面高度 z：按缩放后的 head 截面做椭圆求值。"""
+    st = head_st
+    if x <= st[0][0]:
+        w, h, cz = st[0][1], st[0][2], st[0][3]
+    elif x >= st[-1][0]:
+        w, h, cz = st[-1][1], st[-1][2], st[-1][3]
+    else:
+        for i in range(len(st) - 1):
+            x0, w0, h0, c0 = st[i]
+            x1, w1, h1, c1 = st[i + 1]
+            if x0 <= x <= x1:
+                t = (x - x0) / (x1 - x0) if x1 > x0 else 0.0
+                w = w0 + (w1 - w0) * t
+                h = h0 + (h1 - h0) * t
+                cz = c0 + (c1 - c0) * t
+                break
+    k = math.sqrt(max(0.0, 1.0 - (min(1.0, abs(y) / w)) ** 2)) if w else 0.0
+    return cz + h * k
+
+
+# 复眼：嵌进头壳侧面。球心放在表面**内部** 0.55r 处，露出的 0.45r 是
+# "小豆眼"的凸起；不再整颗外挂（旧版）也不再整颗埋掉（上一版）。
+# 位置放在头壳截面**最宽处**（x 往前一点，头两侧最鼓的地方）。放在截面收窄
+# 的额角上时，球心 y=surf-0.55r 会把球体整个塞进壳里（assassin 的头细长，
+# 实测整颗不可见），所以这里按 head_half_width 在若干候选中挑最宽的。
+_eye_z = 5.30
+_eye_r = 1.02 * ((VP["head_w"] + VP["head_h"]) / 2) ** 0.5
+_best_x, _best_w = None, -1.0
+for _i in range(25):
+    _xq = bx(_hx0 + (12.0 + 1.2 * _i / 24.0 - _hx0) * VP["head_len"])
+    _wq = head_half_width(_xq, _eye_z)
+    if _wq > _best_w:
+        _best_w, _best_x = _wq, _xq
+_eye_x = _best_x
+_eye_surf_y = _best_w
+_eye_y = _eye_surf_y - 0.55 * _eye_r
+eye_l = sphere((_eye_x, _eye_y, _eye_z), _eye_r, 20, (1.0, 1.0, 1.10))
+eye_r = sphere((_eye_x, -_eye_y, _eye_z), _eye_r, 20, (1.0, 1.0, 1.10))
+
+# 眼缘（corneal rim）：复眼与头壳的交界圈，用真环（torus）而不是再套一个球。
+# 环落在球心外 0.55r 的切平面上，环半径 = 球体与表面交圆半径 sqrt(r²-d²)。
+# torus 默认轴 +Z（环在 XY 平面）；rot(90,0,0) 把轴转到 +Y，环落到 XZ 平面
+# ——对头侧的眼睛来说正是"贴着体侧的那圈边"。实测三种旋转的 bbox：
+#   原样 [7.2,7.2,1.2] / rot(90,0,0) [7.2,1.2,7.2] / rot(0,90,0) [1.2,7.2,7.2]
+# 只有中间那种在 Y 向薄，才是朝体侧的环；另两种都会变成"挡在眼前的圆盘"。
+_rim_d = 0.55 * _eye_r
+_rim_R = math.sqrt(max(1e-6, _eye_r * _eye_r - _rim_d * _rim_d))
+_rim_t = 0.13 * _eye_r
+def eye_rim(side):
+    """眼缘环：眼珠与头壳的交界圈。
+
+    不能用平整的 torus——环是平的、头壳是椭球面，环的外缘会被凸出的头壳
+    吞掉（assassin 头更细长，整圈都看不见）。改成沿头壳表面走的**曲环**：
+    每一点先在 (x,z) 平面取圆，再按该位置的椭圆截面求出真实体侧 y，
+    于是整圈都贴着表面。外浮 0.05mm 保证不被平滑后的头壳吃掉。
+    """
+    pts = []
+    N = 16
+    for i in range(N):
+        th = 2 * math.pi * i / N
+        px = _eye_x + _rim_R * math.cos(th)
+        pz = _eye_z + _rim_R * math.sin(th)
+        py = head_half_width(px, pz) + 0.05
+        pts.append((px, py * side, pz))
+    return tube_of(pts + [pts[0]], _rim_t, 6) + " | smooth(50)" + matop("rim")
+eye_rim_l = eye_rim(1)
+eye_rim_r = eye_rim(-1)
+
+# 单眼（ocellus）：三颗小球按三角形排布——一对在额面两侧（触角基部之间
+# 偏下），一颗在额中线上方。用 head_top 贴着头壳表面，只探出 1/3 球面。
+_oc_side_x = bx(_hx0 + (12.75 - _hx0) * VP["head_len"])
+_oc_side_y = 0.62 * VP["head_w"]
+_oc_side_z = head_top(_oc_side_x, _oc_side_y)
+ocellus_l = sphere((_oc_side_x, _oc_side_y, _oc_side_z - 0.10), 0.21, 8, (1,1,1))
+ocellus_r = sphere((_oc_side_x, -_oc_side_y, _oc_side_z - 0.10), 0.21, 8, (1,1,1))
+_oc_x = bx(_hx0 + (13.10 - _hx0) * VP["head_len"])
+ocellus = sphere((_oc_x, 0.0, head_top(_oc_x, 0.0) - 0.14), 0.26, 8, (1,1,1))
+
+# 唇基（clypeus）：分前/后两片。后片贴着头前缘（大、横条），前片向下垂
+# （小、上宽下窄），两片之间有 0.10mm 缝隙——正视图能看出"唇基缘"。
 _cl_x = bx(_hx0 + (15.35 - _hx0) * VP["head_len"])
-clypeus = f'sphere(0.95, segs=12) | scale(0.5, {f(1.35*VP["head_w"])}, 1.05) | move({f(_cl_x)}, 0.0, 4.10)' + matop("pron")
-# 上颚：左右各一颗短尖齿，向前下方
+clypeus_post = (f'sphere(0.95, segs=12) | scale(0.5, {f(1.35*VP["head_w"])}, 1.05)'
+                f' | move({f(_cl_x)}, 0.0, 4.10)' + matop("pron"))
+clypeus_ant = (f'sphere(0.62, segs=10) | scale(0.44, {f(1.05*VP["head_w"])}, 0.66)'
+               f' | move({f(_cl_x + 0.36)}, 0.0, {f(3.66)})' + matop("pron"))
+
+# 上颚：钳口式双齿。每支两节——基部从唇基两侧**向外**伸出到眼前位置，
+# 齿尖再从外侧向中线、向下收，末梢彼此分开 1.1mm。
+# 关键在于"齿尖朝内"：上一版齿尖朝前（正对镜头），从正面只能看到两个方块
+# 截面，看起来像两颗门牙而不是能开合的钳子。示意见 gen 注释下方 ASCII：
+#
+#      ┌─ base ─┐            ┌─ base ─┐
+#   ───┘        ╲ tooth     ╱        └───
+#                ╲________╱        ← 开口 1.1mm
 _md_x = bx(_hx0 + (15.55 - _hx0) * VP["head_len"])
 _md_y = 0.62 * VP["head_w"]
-mand_l = f'cone(0.34, 0.06, 1.15, segs=7) | rot(0, 90, 0) | rot(0, 0, -22) | move({f(_md_x)}, {f(_md_y)}, 3.50)' + matop("spine")
-mand_r = f'cone(0.34, 0.06, 1.15, segs=7) | rot(0, 90, 0) | rot(0, 0, 22) | move({f(_md_x)}, {f(-_md_y)}, 3.50)' + matop("spine")
-# 触须（口的附肢，四根短棒）
+_mand_base_l = (_md_x + 0.20, _md_y, 3.42)
+_mand_knuckle_l = (_md_x + 0.95, _md_y + 0.55, 3.46)
+_mand_tip_l = (_md_x + 1.45, 0.62 * VP["head_w"], 2.92)
+
+def mand_side(base, knuckle, tip, tag):
+    """上颚：基节（粗、恒径）+ 齿尖（锥化到 0.16），返回 [(partName, expr)]。"""
+    prof = "[" + ", ".join(f"({f(0.36*math.cos(2*math.pi*i/8))}, {f(0.36*math.sin(2*math.pi*i/8))})" for i in range(8)) + "]"
+    mid = blend_pts(base, knuckle, 0.55)
+    base_path = "[" + ", ".join("(" + ", ".join(f(c) for c in p) + ")" for p in (base, mid, knuckle)) + "]"
+    tooth_path = "[" + ", ".join("(" + ", ".join(f(c) for c in p) + ")" for p in (knuckle, blend_pts(knuckle, tip, 0.5), tip)) + "]"
+    return [
+        (f"mand_{tag}_base", f"sweep({prof}, {base_path}, scale_end=1.05) | smooth(40)" + matop("spine")),
+        (f"mand_{tag}_tooth", f"sweep({prof}, {tooth_path}, scale_end=0.38) | smooth(40)" + matop("tooth")),
+    ]
+
+MAND_L = mand_side(_mand_base_l, _mand_knuckle_l, _mand_tip_l, "l")
+MAND_R = mand_side(
+    (_mand_base_l[0], -_mand_base_l[1], _mand_base_l[2]),
+    (_mand_knuckle_l[0], -_mand_knuckle_l[1], _mand_knuckle_l[2]),
+    (_mand_tip_l[0], -_mand_tip_l[1], _mand_tip_l[2]),
+    "r",
+)
+
+# 下颚须：分 2 节 + 端节。之前是一整根 sweep，看不出分节。
 _pl_x = bx(_hx0 + (15.2 - _hx0) * VP["head_len"])
 _pl_y = 1.1 * VP["head_w"]
-palp_l = f"sweep([(0.30*cos(i*2*pi/7), 0.30*sin(i*2*pi/7)) for i in range(7)], [({f(_pl_x)}, {f(_pl_y)}, 3.35), ({f(_pl_x+1.4*VP['head_len'])}, {f(_pl_y+0.6*VP['head_w'])}, 3.05), ({f(_pl_x+2.3*VP['head_len'])}, {f(_pl_y+0.9*VP['head_w'])}, 2.75)], scale_end=0.55) | smooth(40)" + matop("antenna")
-palp_r = f"sweep([(0.30*cos(i*2*pi/7), 0.30*sin(i*2*pi/7)) for i in range(7)], [({f(_pl_x)}, {f(-_pl_y)}, 3.35), ({f(_pl_x+1.4*VP['head_len'])}, {f(-_pl_y-0.6*VP['head_w'])}, 3.05), ({f(_pl_x+2.3*VP['head_len'])}, {f(-_pl_y-0.9*VP['head_w'])}, 2.75)], scale_end=0.55) | smooth(40)" + matop("antenna")
+_pl_b = (_pl_x - 0.06, _pl_y, 3.28)
+_pl_mid = (_pl_x + 0.62 * VP["head_len"], _pl_y + 0.42 * VP["head_w"], 2.92)
+_pl_end = (_pl_x + 1.16 * VP["head_len"], _pl_y + 0.62 * VP["head_w"], 2.62)
+_pl_tip = (_pl_x + 1.44 * VP["head_len"], _pl_y + 0.74 * VP["head_w"], 2.46)
+
+# 下唇须：比下颚须更靠内、更短，端节最小。
+_lb_b = (_pl_x - 0.24, 0.62 * VP["head_w"], 3.16)
+_lb_m = (_pl_x + 0.52 * VP["head_len"], 0.46 * VP["head_w"], 2.80)
+_lb_e = (_pl_x + 1.02 * VP["head_len"], 0.38 * VP["head_w"], 2.52)
+_lb_tip = (_pl_x + 1.24 * VP["head_len"], 0.34 * VP["head_w"], 2.40)
+
+def palp_side(b, m, e, tip, tag):
+    """下颚须：2 节管 + 端节，返回 [(partName, expr)]。"""
+    return [
+        (f"palp_{tag}_b", tube_of([b, m], 0.30, 8) + " | smooth(45)" + matop("antenna")),
+        (f"palp_{tag}_c", tube_of([m, e], 0.25, 8) + " | smooth(45)" + matop("antenna")),
+        (f"palp_{tag}_tip", tube_of([e, tip], 0.19, 8) + " | smooth(45)" + matop("antenna")),
+    ]
+
+def labial_side(b, m, e, tip, tag):
+    """下唇须：2 节 + 端节。"""
+    return [
+        (f"lab_{tag}_b", tube_of([b, m], 0.25, 7) + " | smooth(45)" + matop("antenna")),
+        (f"lab_{tag}_c", tube_of([m, e], 0.20, 7) + " | smooth(45)" + matop("antenna")),
+        (f"lab_{tag}_tip", tube_of([e, tip], 0.16, 7) + " | smooth(45)" + matop("antenna")),
+    ]
+
+PALP_L = palp_side(_pl_b, _pl_mid, _pl_end, _pl_tip, "l")
+PALP_R = palp_side(
+    (_pl_b[0], -_pl_b[1], _pl_b[2]),
+    (_pl_mid[0], -_pl_mid[1], _pl_mid[2]),
+    (_pl_end[0], -_pl_end[1], _pl_end[2]),
+    (_pl_tip[0], -_pl_tip[1], _pl_tip[2]),
+    "r",
+)
+LAB_L = labial_side(_lb_b, _lb_m, _lb_e, _lb_tip, "l")
+LAB_R = labial_side(
+    (_lb_b[0], -_lb_b[1], _lb_b[2]),
+    (_lb_m[0], -_lb_m[1], _lb_m[2]),
+    (_lb_e[0], -_lb_e[1], _lb_e[2]),
+    (_lb_tip[0], -_lb_tip[1], _lb_tip[2]),
+    "r",
+)
 
 # ---------- legs ----------
 # 每条腿：基节(coxa)→股节(femur)→胫节(tibia)→跗节(tarsus)
@@ -310,10 +493,6 @@ def limb_segment(name, p0, p1, r, matname="leg", out=0.20, up=0.0, segs=9, n=11)
     return (name, expr)
 leg_parts = []
 
-def tube_of(pts, r, segs=12):
-    path = "[" + ", ".join("(" + ", ".join(f(c) for c in p) + ")" for p in pts) + "]"
-    return f"tube({path}, r={f(r)}, segs={segs})"
-
 def vseg_parts(name, pts, radii, segs=12):
     """沿一条折线做变径管，返回 [(partName, expr)]。
     不做布尔 union：等径段共用端点 + 半径相近，视觉上连续，且完全避开
@@ -325,9 +504,6 @@ def vseg_parts(name, pts, radii, segs=12):
         out.append((sub, tube_of([pts[i], pts[i + 1]], radii[i], segs) + " | smooth(50)" + matop("leg")))
     return out
 
-def blend_pts(a, b, t=0.28):
-    """在两段之间插入过渡点，让路径更顺。"""
-    return tuple(a[i] + (b[i]-a[i])*t for i in range(3))
 
 for (nm, coxa, knee, ankle, toe, rc, rf, rt) in LEGS:
     for side, sname in ((1, "l"), (-1, "r")):
@@ -496,9 +672,10 @@ ANT_PROF = "[(0.44*cos(i*2*pi/8), 0.44*sin(i*2*pi/8)) for i in range(8)]"
 # 接一节更粗的柄节(pedicel)，然后才是细长的鞭节。之前触角直接从头顶冒出，缺结构。
 def antenna_base(name, side):
     """返回 (partName, expr)：梗节锥台 + 柄节球 + 头顶触角窝。"""
-    _bx = _hx0 + (13.9 - _hx0) * VP["head_len"]
-    _by = 1.55 * VP["head_w"] * side
-    _bz = 6.25
+    _bx = _hx0 + (13.55 - _hx0) * VP["head_len"]
+    _by = 1.50 * VP["head_w"] * side
+    # 触角窝贴在头壳表面：按 (x,y) 求头壳半宽/半高，才不会被缩放后的头型埋掉
+    _bz = head_top(_bx, abs(_by)) - 0.10
 
     # 触角窝：头表面一处小凹（用一个深色小盘暗示孔洞）
     socket = (f"sphere({f(0.42*VP['head_w'])}, segs=10, rings=6) | scale(1, 1, 0.45)"
@@ -549,13 +726,16 @@ add("neck", neck + " | rot(0, 90, 0)")
 add("head", head + " | rot(0, 90, 0)")
 add("eye_l", eye_l)
 add("eye_r", eye_r)
+add("eye_rim_l", eye_rim_l)
+add("eye_rim_r", eye_rim_r)
 add("ocellus", ocellus)
+add("ocellus_l", ocellus_l)
+add("ocellus_r", ocellus_r)
 
-add("clypeus", clypeus)
-add("mand_l", mand_l)
-add("mand_r", mand_r)
-add("palp_l", palp_l)
-add("palp_r", palp_r)
+add("clypeus", clypeus_post)
+add("clypeus_ant", clypeus_ant)
+for _nm, _expr in MAND_L + MAND_R + PALP_L + PALP_R + LAB_L + LAB_R:
+    add(_nm, _expr)
 add("wing_l", wing_l + " | rot(0, 90, 0)")
 add("wing_r", wing_r + " | rot(0, 90, 0)")
 add("ant_l", ant_l)
