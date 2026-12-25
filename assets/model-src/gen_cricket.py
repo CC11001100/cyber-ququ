@@ -380,11 +380,25 @@ def body_profile(x):
     return (last[1], last[2], last[3])
 
 def wing(name, side, x0, x1, span0, span1, lift, thick, tip_lift):
-    """翅盖（tegmen）：贴着腹部的一层"帐篷面"。
-    横截面是一条从背中线斜向体侧的弧，厚度在弧两端收细（叶片形），
-    这样边缘不是刀口，而是自然收薄的翅缘。"""
-    n = 15
-    k_arc = 13
+    """翅盖（tegmen）：贴着腹部的一层"帐篷面"，但这次是**折叠**过的。
+
+    真实蟋蟀的覆翅不是一块光滑的薄壳，而是：
+      · 从背中线斜向外下包住体侧（弧长覆盖 ~85°，不是之前的 ~60°）；
+      · 沿一条折线（claval suture）把"背面"和"侧板"折成两段，折线是小尺度下
+        最容易被认出来的特征；
+      · 翅脉是一组**脊-沟交替**的纵脉（脊凸起、脉间是浅沟），不是同向的凸包；
+      · 两片翅盖在中线合拢，留一道细缝（缝本身也是一条视觉参照）。
+
+    几何仍是「外弧 + 内弧」拼成的薄环（loft 截面），所以批量看还是水密实体；
+    折点与翅脉都做在截面里，不额外拼部件——翅盖在游戏里只占几十像素，
+    多个部件反而会互相穿插出一堆黑边。
+    """
+    n = 17          # 沿体轴（X）分段：以前 15 段不足以表现腹节方向的起伏
+    k_arc = 17      # 弧向分段：多出来的点用于把折线与翅脉撑出棱角
+    # 折线：u（弧向归一位置）→ 弧角比例。折点精确落在 k=10（u=10/16=0.625），
+    # 前段缓（贴背），后段陡（下折包体侧），折点处切线不连续 → 形成视觉折痕。
+    FOLD_U = 10 / (k_arc - 1)
+    FOLD_FRAC = 0.54
     stations = []
     for i in range(n):
         t = i / (n - 1)
@@ -395,21 +409,41 @@ def wing(name, side, x0, x1, span0, span1, lift, thick, tip_lift):
         frac *= (0.42 + 0.58 * env)
         arc_len = frac * math.pi / 2
         lift_here = lift + tip_lift * (t ** 1.5)
+        # 沿体轴的浅浅波浪：翅面不是绝对平的，顺着腹节方向有起伏
+        wave = 0.055 * math.sin(t * 5.0 * math.pi + 0.4)
         outer = []
         inner = []
         for k in range(k_arc):
-            th = arc_len * (k / (k_arc - 1))
             u = k / (k_arc - 1)
+            # 分段角度映射（折点在 u=FOLD_U）
+            if u <= FOLD_U:
+                th = arc_len * (FOLD_FRAC * u / FOLD_U)
+            else:
+                th = arc_len * (FOLD_FRAC + (1.0 - FOLD_FRAC) * (u - FOLD_U) / (1.0 - FOLD_U))
             # 叶片形厚度：弧两端收薄但不为零（否则内外表面重合导致自交）
             edge = math.sin(math.pi * (0.03 + 0.94 * u)) ** 0.6
-            # 纵脉：在固定的弧向位置叠加窄高斯凸脊，沿体轴贯通 -> 看起来像翅脉
+            # 中缝：两片翅盖在背中线合拢时留一道细缝（外侧抬高一点点形成缝沿）
+            seam = 0.0
+            if u < 0.06:
+                seam = 0.045 * (1.0 - u / 0.06)
+            # 纵脉：7 条，脊-沟交替（amps 有正有负），沿弧向等距分布
             vein = 0.0
-            for vk, amp in ((0.30, 0.55), (0.52, 1.0), (0.72, 1.0), (0.90, 0.8)):
+            for vk, amp in (
+                (0.13, 0.55), (0.24, -0.42), (0.35, 0.95), (0.47, -0.38),
+                (0.60, 1.10), (0.74, -0.36), (0.87, 0.80),
+            ):
                 d = u - vk
-                vein += amp * math.exp(-(d * d) / (2 * 0.0011))
-            off = thick * (0.02 + 0.98 * edge) * (1.0 + 0.26 * vein)
-            sy = math.sin(th) * (w + off)
-            sz = cz + math.cos(th) * (h + off) + lift_here
+                vein += amp * math.exp(-(d * d) / (2 * 0.00075))
+            # 横向浅沟：与纵脉正交的短槽，让翅面看起来有"膜"的质感
+            groove = 0.010 * (0.5 + 0.5 * math.cos(u * 8.0 * math.pi))
+            off = thick * (0.02 + 0.98 * edge) * (1.0 + 0.30 * vein + wave) - groove
+            off += thick * seam
+            # 径向外浮：翅盖不能完全贴死在体表。贴在体表时翼缘只是一条无厚度的线，
+            # 拉开 0.4~0.9mm 的外浮后，翅缘会盖在腹部上方，形成真实覆翅的"边缘线"，
+            # 而外浮量沿弧向递增（背中线处为 0，翼缘最大）保证两片翅能在中缝合拢。
+            standoff = 0.010 + 0.020 * (u ** 1.6)
+            sy = math.sin(th) * (w + off + standoff)
+            sz = cz + math.cos(th) * (h + off + standoff) + lift_here
             sy2 = math.sin(th) * w
             sz2 = cz + math.cos(th) * h + lift_here
             outer.append((-sz, -sy * side))
@@ -418,10 +452,10 @@ def wing(name, side, x0, x1, span0, span1, lift, thick, tip_lift):
         stations.append((x, ring))
     return "loft([" + ",\n    ".join(
         "(" + f(x) + ", [" + ", ".join(f"({f(a)}, {f(b)})" for a, b in pts) + "])" for x, pts in stations
-    ) + "]) | smooth(55)" + matop("wing")
+    ) + "]) | smooth(44)" + matop("wing")
 
-wing_l = wing("wing_l", 1, bx(-19.9), bx(3.6), 0.82 * VP["wing_span"], 0.78 * VP["wing_span"], 0.06, 0.34, 0.10)
-wing_r = wing("wing_r", -1, bx(-19.9), bx(3.6), 0.82 * VP["wing_span"], 0.78 * VP["wing_span"], 0.06, 0.34, 0.10)
+wing_l = wing("wing_l", 1, bx(-19.9), bx(3.6), 0.95 * VP["wing_span"], 0.88 * VP["wing_span"], 0.06, 0.34, 0.10)
+wing_r = wing("wing_r", -1, bx(-19.9), bx(3.6), 0.95 * VP["wing_span"], 0.88 * VP["wing_span"], 0.06, 0.34, 0.10)
 
 # ---------- cerci ----------
 CER_PROF = "[(0.52*cos(i*2*pi/7), 0.52*sin(i*2*pi/7)) for i in range(7)]"
