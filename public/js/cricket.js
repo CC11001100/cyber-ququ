@@ -41,6 +41,20 @@ function ruleFor(partName) {
   if (/^eye_rim_/.test(n)) return MATERIAL_RULES.rim;
   // 单眼：三颗小珠，与复眼同材质
   if (/^ocellus/.test(n)) return MATERIAL_RULES.eye;
+
+  // ---- 部件名与表键不一致的别名 ----
+  // GLB 节点名来自 gen_cricket.py 的 add()，与材质表的键不是同一套词：
+  //   pronotum（前胸背板）、neck（颈膜）、ant_l/ant_r + antbase_*（触角/触角窝）、
+  //   cer_l_0..3 / cer_r_0..3（尾须分节）。
+  // 这些名字原先全靠最后一行 fallback 成 body，于是前胸背板的 saddle 深色壳、
+  // 颈膜的暗色、偏暗的触角与尾须全被染成默认体色 —— 轮廓层次被抹平。
+  // 下面按生成器里 matop() 声明的材质对齐（sculta 的 mat 名只作记录，重染仍在这里）。
+  if (n === 'pronotum') return MATERIAL_RULES.pron;
+  if (n === 'neck') return MATERIAL_RULES.spine;
+  if (/^ant_(l|r)$/.test(n)) return MATERIAL_RULES.antenna;
+  if (/^antbase_(l|r)_(socket|scape|pedicel)$/.test(n)) return MATERIAL_RULES.antenna;
+  if (/^cer_(l|r)_\d+$/.test(n)) return MATERIAL_RULES.cerci;
+
   return MATERIAL_RULES[base] || MATERIAL_RULES.body;
 }
 

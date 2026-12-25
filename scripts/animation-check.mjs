@@ -364,6 +364,50 @@ record(
 
 record('页面无 JS 错误', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '));
 
+// 材质规则覆盖率：模型里有几类部件（前胸背板/颈膜/触角/尾须）的节点名与
+// MATERIAL_RULES 的键（pron/spine/antenna/cerci）不是同一套词，ruleFor 里
+// 漏写别名分支就会静默 fallback 成 body —— 深色壳体、暗触角全被染成体色，
+// 画面不报错、只是层次被抹平（T3 自审时实测 18/109 个节点如此）。
+// 这里从页面里读每只蛐蛐的 mesh 材质，比对"应当不同色"的部件族。
+const materialCheck = await page.evaluate(() => {
+  const A = window.__dbg.fighters.A;
+  const meshes = A?.meshes || {};
+  const lum = (mesh) => {
+    const c = mesh?.material?.color;
+    if (!c) return null;
+    return c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
+  };
+  const groups = {
+    body: ['body'],
+    pronotum: ['pronotum'],
+    neck: ['neck'],
+    antenna: ['ant_l'],
+    cerci: ['cer_l_0'],
+  };
+  const out = {};
+  for (const [k, names] of Object.entries(groups)) {
+    const vals = names.map((n) => ({ n, v: lum(meshes[n]) })).filter((x) => x.v !== null);
+    out[k] = vals;
+  }
+  return out;
+});
+const lumOf = (k) => (materialCheck[k]?.[0]?.v ?? null);
+const bodyLum = lumOf('body');
+const familyDiffs = [
+  ['pronotum', lumOf('pronotum')],
+  ['neck', lumOf('neck')],
+  ['antenna', lumOf('antenna')],
+  ['cerci', lumOf('cerci')],
+];
+const resolved = familyDiffs.filter(
+  ([, v]) => v !== null && bodyLum !== null && bodyLum > 1e-6 && Math.abs(v - bodyLum) / bodyLum > 0.08
+);
+record(
+  '同名部件没有静默并回默认体色（材质规则命中）',
+  resolved.length === familyDiffs.length,
+  `相对 body 亮度差>8% 的族 ${resolved.map(([k]) => k).join(',') || '（无）'} / 应有 ${familyDiffs.map(([k]) => k).join(',')}`
+);
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(failed.length === 0 ? `\n动画自检全部通过（${results.length} 项）。` : `\n${failed.length}/${results.length} 项失败。`);
