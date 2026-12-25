@@ -79,7 +79,7 @@ export function createRenderer(canvas) {
   accentB.position.set(0.10, 0.10, -0.08);
   scene.add(accentB);
 
-  const BASE_FOV = 34;
+  const BASE_FOV = 36;
   const BASE_ASPECT = 1.6;
   function resize() {
     const w = window.innerWidth;

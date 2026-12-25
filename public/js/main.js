@@ -341,7 +341,7 @@ function updateCamera(dt) {
   if (!camRig.init) {
     camRig.azimuth = targetAz;
     camRig.mid.copy(mid);
-    camRig.distance = 0.145 + Math.min(0.09, sep * 0.40);
+    camRig.distance = 0.155 + Math.min(0.085, sep * 0.42);
     camRig.init = true;
   }
   let dAz = targetAz - camRig.azimuth;
@@ -350,11 +350,13 @@ function updateCamera(dt) {
   camRig.azimuth += dAz * (1 - Math.pow(0.45, dt));
   camRig.mid.lerp(mid, 1 - Math.pow(0.3, dt));
   // 镜头距离：比之前更近（0.20 → 0.145 基线），远距离时仍会拉开以保住全貌
-  const wantedDist = 0.145 + Math.min(0.09, sep * 0.40);
+  // 想看清罐壁圈，需要满足 camY > wallTop(0.118) 且相机在罐外；
+  // 仰角抬到 0.52rad(30°)、距离 0.20m 时 camY≈0.10，配合 FOV 40° 仍保持蛐蛐尺寸
+  const wantedDist = 0.155 + Math.min(0.085, sep * 0.42);
   camRig.distance += (wantedDist - camRig.distance) * (1 - Math.pow(0.35, dt));
   // 仰角：比之前低得多（0.40 → 0.24 rad ≈ 14°），接近虫眼视角，
   // 这样地面不会占掉大半个画面，蛐蛐在画面里更大
-  camRig.elevation += (0.32 + sep * 0.26 - camRig.elevation) * (1 - Math.pow(0.35, dt));
+  camRig.elevation += (0.80 + sep * 0.18 - camRig.elevation) * (1 - Math.pow(0.35, dt));
 
   const dist = camRig.distance;
   const cosE = Math.cos(camRig.elevation);
@@ -364,6 +366,9 @@ function updateCamera(dt) {
     camRig.mid.y + dist * sinE,
     camRig.mid.z - Math.sin(camRig.azimuth) * dist * cosE
   );
+  // 硬约束：相机高度不低于罐口上方 —— 低于罐口时看不到罐壁，"在罐子里斗"的空间感就丢了
+  const RIM_Y = 0.118;
+  if (camera.position.y < RIM_Y + 0.008) camera.position.y = RIM_Y + 0.008;
   // 构图偏移：把注视点抬高 ~4% 画面高度，让蛐蛐落在左右 HUD 与右下 API 面板之间的安全区
   const lookTarget = camRig.mid.clone();
   lookTarget.y += dist * 0.10;

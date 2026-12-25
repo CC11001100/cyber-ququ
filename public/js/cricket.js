@@ -242,8 +242,9 @@ function buildRig(template, palette, scale) {
   }
   // 接触阴影：贴在脚下的柔和椭圆
   const shadowTex = contactShadowTexture();
-  const shadowMat = new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.55, depthWrite: false, color: 0x000000 });
-  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(template.lengthM * 1.05, template.widthM * 1.9), shadowMat);
+  // 接触阴影只做"贴地压暗"，不能比本体还大——否则会和真实投影叠加成明显暗块
+  const shadowMat = new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, opacity: 0.32, depthWrite: false, color: 0x000000 });
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(template.lengthM * 0.72, template.widthM * 1.25), shadowMat);
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.0004;
   shadow.renderOrder = -1;

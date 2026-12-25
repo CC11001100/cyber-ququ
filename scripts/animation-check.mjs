@@ -226,25 +226,41 @@ record(
   framingCalc.atApart >= 160,
   `${framingCalc.atApart}px`
 );
-const framing = await page.evaluate(() => {
-  const d = window.__dbg;
-  const cam = d.camera;
-  const A = d.fighters.A.outer.position;
-  const B = d.fighters.B.outer.position;
-  const mid = A.clone().add(B).multiplyScalar(0.5);
-  const dist = cam.position.distanceTo(mid);
-  const worldH = 2 * dist * Math.tan((cam.fov * Math.PI) / 180 / 2);
-  const px = (obj) => {
-    const v = obj.clone().project(cam);
-    return { x: +((v.x * 0.5 + 0.5) * 100).toFixed(1), y: +((-v.y * 0.5 + 0.5) * 100).toFixed(1) };
-  };
-  return {
-    bodyPx: Math.round((0.033 / worldH) * 900),
-    A: px(A),
-    B: px(B),
-  };
-});
-record('蛐蛐在画面里足够大（≥ 195px @900p，分开状态）', framing.bodyPx >= 195, `${framing.bodyPx}px`);
+// 注：相机对 mid 的跟踪是滞后 lerp（低帧率下会掉队），所以"当前瞬时距离"会偶发偏大
+// （实测 0.197 → 0.246，出 166px 的假失败）。这里采样多帧取中位数：既真实反映
+// 稳态可见尺寸，又不会因为某一帧相机掉队而误报。
+const framingSamples = [];
+for (let i = 0; i < 12; i++) {
+  framingSamples.push(
+    await page.evaluate(() => {
+      const d = window.__dbg;
+      const cam = d.camera;
+      const A = d.fighters.A.outer.position;
+      const B = d.fighters.B.outer.position;
+      const mid = A.clone().add(B).multiplyScalar(0.5);
+      const dist = cam.position.distanceTo(mid);
+      const worldH = 2 * dist * Math.tan((cam.fov * Math.PI) / 180 / 2);
+      const px = (obj) => {
+        const v = obj.clone().project(cam);
+        return { x: +((v.x * 0.5 + 0.5) * 100).toFixed(1), y: +((-v.y * 0.5 + 0.5) * 100).toFixed(1) };
+      };
+      return { dist, bodyPx: (0.033 / worldH) * 900, A: px(A), B: px(B) };
+    })
+  );
+  await page.waitForTimeout(80);
+}
+const median = (xs) => xs.slice().sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+const framing = {
+  bodyPx: Math.round(median(framingSamples.map((s) => s.bodyPx))),
+  dist: median(framingSamples.map((s) => s.dist)),
+  A: framingSamples[framingSamples.length - 1].A,
+  B: framingSamples[framingSamples.length - 1].B,
+};
+record(
+  '蛐蛐在画面里足够大（≥ 195px @900p，分开状态）',
+  framing.bodyPx >= 195,
+  `${framing.bodyPx}px（12 帧中位，相机距离 ${framing.dist.toFixed(3)}m）`
+);
 const inSafe = (p) => p.x > 12 && p.x < 88 && p.y > 10 && p.y < 92;
 record(
   '两只蛐蛐都在画面安全区内',
@@ -275,15 +291,14 @@ await page.evaluate(() =>
 );
 
 // ---- 5. 冲撞的三段式姿态：蓄力后仰 → 冲刺前倾 ----
+// 取证只剩一个可靠来源：渲染循环里的 phaseTrack（page.evaluate 采样在 SwiftShader
+// 下只有 7fps，会整个跳过 120ms 的 active 段，实测偶发 windup=0/active=null 的假失败）。
+// 这里只轮询 phaseTrack，等到它记录到完整的 windup+active 为止。
 await settle();
-// 等 charge 冷却就绪（AI 可能刚用过）
-await page.waitForTimeout(1800);
-await settle();
-const pitchRest = await page.evaluate(() => +window.__dbg.fighters.A.pitch.toFixed(3));
-// 触发冲撞：先确保可以施放（等冷却、等当前动作结束），并在被拒时重试
-await settle();
+const restPitch = await page.evaluate(() => +window.__dbg.fighters.A.pitch.toFixed(3));
 let fireResp = null;
-for (let attempt = 0; attempt < 4; attempt++) {
+let track = null;
+for (let attempt = 0; attempt < 5; attempt++) {
   fireResp = await page.evaluate(() =>
     fetch('/api/v1/skill', {
       method: 'POST',
@@ -291,51 +306,51 @@ for (let attempt = 0; attempt < 4; attempt++) {
       body: JSON.stringify({ side: 'A', skill: 'charge' }),
     }).then((r) => r.json())
   );
-  if (fireResp.ok) break;
-  const wait = fireResp.error?.retryAfterMs || 500;
-  await page.waitForTimeout(Math.min(2000, wait + 150));
+  if (!fireResp.ok) {
+    const wait = fireResp.error?.retryAfterMs || 500;
+    await page.waitForTimeout(Math.min(2200, wait + 200));
+    continue;
+  }
+  // 等 phaseTrack 记录到 active 段（最多 2.5s），再读一次
+  const got = await page
+    .waitForFunction(
+      () => {
+        const tr = window.__dbg.fighters.A.phaseTrack;
+        return !!tr && tr.frames.windup > 0 && tr.frames.active > 0;
+      },
+      null,
+      { timeout: 2500 }
+    )
+    .then(() => true)
+    .catch(() => false);
+  track = await page.evaluate(() => {
+    const f = window.__dbg.fighters.A;
+    const tr = f.phaseTrack || { windup: null, active: null, frames: {} };
+    return {
+      windup: tr.windup,
+      active: tr.active,
+      frames: { ...tr.frames },
+      hasAction: !!f.action,
+    };
+  });
+  if (got && track.windup !== null && track.active !== null) break;
 }
-// 等这一轮 action 结束并记录到全部三个阶段
-await page
-  .waitForFunction(
-    () => {
-      const f = window.__dbg.fighters.A;
-      if (!f.phaseTrack) return false;
-      // 主动作结束，或已记录到 active 段（两者任一即可，避免漏采时死等）
-      return (!f.action && f.phaseTrack.frames.windup > 0) || f.phaseTrack.frames.active > 0;
-    },
-    null,
-    { timeout: 6000 }
-  )
-  .catch(() => {});
-// 再等 200ms，确保 active 段（120ms）已全部经过
-await page.waitForTimeout(200);
-const phases = await page.evaluate(() => {
-  const f = window.__dbg.fighters.A;
-  const tr = f.phaseTrack || { windup: null, active: null, frames: {} };
-  return {
-    windup: tr.windup,
-    active: tr.active,
-    windupFrames: tr.frames.windup || 0,
-    activeFrames: tr.frames.active || 0,
-  };
-});
-phases.fireOk = !!fireResp.ok;
-phases.fireErr = fireResp.ok ? null : fireResp.error?.code;
 record(
   '冲撞技能能被施放（前置条件）',
-  phases.fireOk,
-  phases.fireOk ? 'ok' : `失败：${phases.fireErr}`
+  !!fireResp?.ok,
+  fireResp?.ok ? 'ok' : `失败：${fireResp?.error?.code}`
 );
+const windupFrames = track?.frames?.windup ?? 0;
+const activeFrames = track?.frames?.active ?? 0;
 record(
   '冲撞蓄力阶段身体后仰',
-  phases.windup !== null && phases.windup < -0.04,
-  `rest=${pitchRest} windup=${phases.windup}（蓄力帧 ${phases.windupFrames ?? 0}/${phases.samples}，触发=${phases.fireOk ? 'ok' : phases.fireErr}）`
+  !!track && windupFrames > 0 && track.windup !== null && track.windup < -0.04,
+  `rest=${restPitch} windup=${track?.windup}（蓄力帧 ${windupFrames}）`
 );
 record(
   '冲撞冲刺阶段身体前倾',
-  phases.active !== null && phases.active > 0.08,
-  `active=${phases.active}（冲刺帧 ${phases.activeFrames ?? 0}/${phases.samples}）`
+  !!track && activeFrames > 0 && track.active !== null && track.active > 0.08,
+  `active=${track?.active}（冲刺帧 ${activeFrames}）`
 );
 
 record('页面无 JS 错误', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | '));
