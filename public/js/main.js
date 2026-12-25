@@ -221,19 +221,30 @@ function updateVisuals(dt) {
 
     // 本地事件驱动的动作（比 30Hz 快照更及时），按技能时序推算阶段并自动过期
     let localPhase = null;
-    if (rig.action) {
-      const elapsed = performance.now() - (rig.action.at || 0);
-      const t = rig.action.timing;
+    const act = rig.action; // 先抓住引用：本帧可能把 rig.action 置空，后续记录还要用它
+    if (act) {
+      const elapsed = performance.now() - (act.at || 0);
+      const t = act.timing;
       if (t) {
-        if (elapsed < t.windup) localPhase = 'windup';
-        else if (elapsed < t.windup + t.active) localPhase = 'active';
-        else if (elapsed < t.windup + t.active + t.recover) localPhase = 'recover';
-        else rig.action = null;
+        const total = t.windup + t.active + t.recover;
+        let target;
+        if (elapsed < t.windup) target = 'windup';
+        else if (elapsed < t.windup + t.active) target = 'active';
+        else target = 'recover';
+        const ORDER = ['windup', 'active', 'recover'];
+        const disp = act.phase || ORDER[0];
+        const iDisp = ORDER.indexOf(disp);
+        const iTarget = ORDER.indexOf(target);
+        // 一帧最多推进一个阶段：低帧率（<9fps）时一帧可能整段跨过 120ms 的冲刺段，
+        // 直接按 elapsed 取阶段会让前倾姿态在画面上完全不出现（实测 7fps、30% 概率）。
+        act.phase = iTarget > iDisp ? ORDER[iDisp + 1] : target;
+        localPhase = act.phase;
+        if (elapsed >= total && act.phase === 'recover') rig.action = null;
       } else if (elapsed > 1200) {
         rig.action = null;
       }
     }
-    const actionId = f.action?.id || rig.action?.id || null;
+    const actionId = f.action?.id || act?.id || null;
 
     let spreadTarget = 0;        // 静止收拢贴背
     let fanTarget = 0;
@@ -279,11 +290,11 @@ function updateVisuals(dt) {
     rig.pitchGroup.scale.z = (rig.squash || 1);
     rig.localPhase = localPhase;
     rig.actionPhase = phase || null;
-    // 供自检使用：记录最近一次 charge 在各阶段观察到的 pitch 极值
-    // （在渲染循环内记录，不会像外部采样那样漏掉 120ms 的短阶段）
+    // 供自检使用：记录最近一次 charge 在各阶段观察到的 pitch 极值。
+    // 这是唯一的写入方（skill_start 不再另起采样器），保证读到的都是渲染帧更新后的值。
     if (actionId === 'charge' && phase) {
-      if (!rig.phaseTrack || rig.phaseTrack.skillAt !== rig.action?.at) {
-        rig.phaseTrack = { skillAt: rig.action?.at, windup: null, active: null, frames: { windup: 0, active: 0, recover: 0 } };
+      if (!rig.phaseTrack || rig.phaseTrack.skillAt !== act?.at) {
+        rig.phaseTrack = { skillAt: act?.at, windup: null, active: null, frames: { windup: 0, active: 0, recover: 0 } };
       }
       const tr = rig.phaseTrack;
       tr.frames[phase] = (tr.frames[phase] || 0) + 1;
@@ -412,31 +423,16 @@ function onEvent(evt) {
     case 'skill_start': {
       const rig = fighters[p.side];
       if (!rig) break;
-      // 同时记下技能时序，渲染层可据此推算 windup/active/recover 阶段
+      // 记下技能时序，渲染层可据此推算 windup/active/recover 阶段
       // （不依赖 30Hz 快照的到达时机，动画响应更及时）
+      // 阶段极值（pitch 等）只由渲染循环一处记录：这里再开一个 setTimeout 采样器
+      // 会在低帧率下读到"渲染帧还没更新"的旧值（曾把 windup 记成 pitch=0）。
       rig.action = {
         id: p.skill.id,
         at: performance.now(),
         timing: SKILL_TIMING[p.skill.id] || null,
       };
-      // 用定时器（而非渲染帧）按技能时序记录阶段，避免低帧率下漏掉 120ms 的冲刺段
-      const _timing = SKILL_TIMING[p.skill.id];
-      if (_timing && p.skill.id === 'charge') {
-        rig.phaseTrack = { skillAt: rig.action.at, windup: null, active: null, frames: { windup: 0, active: 0, recover: 0 } };
-        const _pushTrack = () => {
-          const elapsed = performance.now() - rig.action.at;
-          let ph = null;
-          if (elapsed < _timing.windup) ph = 'windup';
-          else if (elapsed < _timing.windup + _timing.active) ph = 'active';
-          else if (elapsed < _timing.windup + _timing.active + _timing.recover) ph = 'recover';
-          if (!ph || !rig.phaseTrack) return;
-          rig.phaseTrack.frames[ph] += 1;
-          // pitch 由渲染循环持续更新，这里读取的是最近值（足以区分正负）
-          if (ph === 'windup' && (rig.phaseTrack.windup === null || rig.pitch < rig.phaseTrack.windup)) rig.phaseTrack.windup = +rig.pitch.toFixed(3);
-          if (ph === 'active' && (rig.phaseTrack.active === null || rig.pitch > rig.phaseTrack.active)) rig.phaseTrack.active = +rig.pitch.toFixed(3);
-        };
-        for (let i = 0; i < 40; i++) setTimeout(_pushTrack, i * 12);
-      }
+      rig.lastActionAt = rig.action.at;
       const id = p.skill.id;
       if (id === 'guard') sfx.guard();
       else if (id === 'charge') sfx.dash();
