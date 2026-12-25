@@ -44,24 +44,34 @@ def ring_shield(w, h, cz, n=24, cy=0.0, flat=0.0, ridge=0.0):
         pts.append((-(cz + h * c), -(cy + w * s_)))
     return pts
 
-def ring(w, h, cz, n=24, cy=0.0):
+def ring(w, h, cz, n=24, cy=0.0, belly=0.0):
     """sculta loft 环：rings live in XY, lofted along +Z, then rot(0,90,0) maps Z->X.
-    rot(0,90,0): (px,py,pz) -> (pz, py, -px). So px -> -Z, py -> Y."""
+    rot(0,90,0): (px,py,pz) -> (pz, py, -px). So px -> -Z, py -> Y.
+
+    belly: 腹底中线的浅脊深度（比例于 h）。只在 th≈π（世界 Z 最低的腹底）
+    附近压一环窄带，让腹部中线多一条纵向浅脊；0 = 纯椭圆。
+    """
     pts = []
     for i in range(n):
         th = 2*math.pi*i/n
-        # rot(0,90,0) 把 loft 的 +Z 映射到 +X，环的 px 映射到 -Z：
-        # 所以 px 取负、py 也取负（整体 180° 旋转，保持法线朝向）
-        px = -(cz + h*math.cos(th))
-        py = -(cy + w*math.sin(th))
-        pts.append((px, py))
+        wz = cz + h*math.cos(th)
+        wy = -(cy + w*math.sin(th))
+        if belly > 0:
+            kc = max(0.0, -math.cos(th))     # 0..1，只取腹底半圈
+            wz -= belly * h * kc ** 8        # 腹底下压成脊（世界 Z 最小处）
+        pts.append((-wz, wy))
     return pts
 
-def loft_stations(stations, n=24, cy=0.0, flat=0.0, ridge=0.0):
-    """stations: list of (x, w, h, cz)。flat/ridge>0 时用盾形截面。"""
+def loft_stations(stations, n=24, cy=0.0, flat=0.0, ridge=0.0, ring_kw=None):
+    """stations: list of (x, w, h, cz)。flat/ridge>0 时用盾形截面。
+    ring_kw(x) -> dict 可给每站传不同的 ring 参数（腹部腹底脊按 x 逐站变化）。"""
     parts = []
     for (x,w,h,cz) in stations:
-        pts = ring_shield(w,h,cz,n,cy,flat,ridge) if (flat > 0 or ridge > 0) else ring(w,h,cz,n,cy)
+        if ring_kw:
+            kw = ring_kw(x)
+            pts = ring(w, h, cz, n, cy, **kw)
+        else:
+            pts = ring_shield(w,h,cz,n,cy,flat,ridge) if (flat > 0 or ridge > 0) else ring(w,h,cz,n,cy)
         parts.append("(" + f(x) + ", [" + ", ".join(f"({f(a)}, {f(b)})" for a,b in pts) + "])")
     return "loft([" + ",\n    ".join(parts) + "])"
 
@@ -184,20 +194,23 @@ body_st_raw = [
  (  7.6, 3.80, 3.28, 4.60),
  (  9.2, 3.42, 2.92, 4.66)
 ]
+# 腹部体节用「离散棱线」表达，不改 body 表面本身。
+#
+# 踩过的三个坑（别再踩）：
+#   1) 加密 loft 站点（0.5mm/站）会让低多边形的面片折痕暴露成波纹。A/B 实测：
+#      把调制完全关掉、只加密，波纹依旧 —— 所以波纹来自加密本身，不是调制。
+#      原 20 站 + smooth(40) 才是平滑的。
+#   2) 叠加正弦调制把「节间谷」做进截面也没用：站点稀疏时采不到（看不见），
+#      站点加密时又变成面片折痕。两头都不对。
+#   3) remesh(voxel_size=0.3) 能抹平面片折痕，但体素采不到 0.1mm 级浅沟，
+#      结果变成"衣褶"状暗带。
+# 正确做法：真实蟋蟀的腹节是「平滑腹面 + 节间一条硬棱线」。body 保持原样，
+# 节间位置单独生成一圈细管（abd_ring_*）当硬化棱线，凸出体表 0.1mm。
+# cricket.js 里早有 /^abd_ring_/ -> MATERIAL_RULES.spine 的规则，模型一直没生成。
+ABD_X0, ABD_X1 = bx(-20.6), bx(0.6)   # 腹部 x 范围（尾 → 胸，已按品种体长缩放）
+ABD_N = 10                            # 节数
+ABD_PITCH = (ABD_X1 - ABD_X0) / ABD_N  # 节距（mm，随品种缩放）
 body_st = [(bx(x), bw(w), bh(h), cz) for (x, w, h, cz) in body_st_raw]
-
-# 腹部分节：沿 X 加一段平滑正弦调制，让体表有连续的起伏（而不是"站间突变"的沟）
-def _abd_modulate(x):
-    """只在腹部区间（x 从 -20 到 0）生效，越靠尾部越细。"""
-    if x > 0.5 or x < -21.0:
-        return 1.0
-    t = (x + 20.0) / 20.5          # 0(尾) .. 1(前)
-    # 4 个节间：相位随 x 推进；振幅在两端为 0
-    phase = (x + 20.5) / 3.6 * 2 * math.pi
-    amp = 0.075 * math.sin(math.pi * min(1.0, max(0.0, t)) ** 0.7)
-    return 1.0 - amp * (0.5 - 0.5 * math.cos(phase))
-
-body_st = [(x, w * _abd_modulate(x), h * _abd_modulate(x), cz) for (x, w, h, cz) in body_st]
 body = loft_stations(body_st, 24) + " | smooth(40)" + matop("body")
 
 # ---------- pronotum (saddle plate over thorax) ----------
@@ -537,6 +550,51 @@ for (nm, coxa, knee, ankle, toe, rc, rf, rt) in LEGS:
             spur_a = (a[0] - 1.0 * VP["spur_len"], a[1] + 1.6 * side * VP["spur_len"], a[2] + 0.35 * VP["spur_len"])
             leg_parts.append((f"spur_{nm}_{sname}", tube_of([a, spur_a], r_s * 0.62, 8) + " | smooth(40)" + matop("leg")))
 
+        # 胫节端部距刺（tibial spurs）：真实蟋蟀每条胫节末端都有 2~3 对可动的
+        # 距刺，是跳跃/攀附时的抓地钩。这里每腿加 2 根斜向后方的小刺。
+        #
+        # 镜像必须**严格**（criterion #4：左右包围盒侧向轴互为相反数 ±0.001mm）。
+        # 关键坑：`a`/`k` 本身已经是按 side 镜像过的坐标，右侧的 y 是负的。
+        # 所以不能拿它再取负"镜像"一次（那会变成 double negation，右刺跑到
+        # 离中线很近的地方，偏差 1.4cm）。正确做法是取绝对值还原成左翼几何，
+        # 在左空间里算，最后整体按 side 镜像 —— 与 claw 的写法一致。
+        a_l = (a[0], abs(a[1]), a[2])
+        k_l = (k[0], abs(k[1]), k[2])
+        leg_dir = (a_l[0] - k_l[0], a_l[1] - k_l[1], a_l[2] - k_l[2])
+        dln = math.hypot(*leg_dir) or 1.0
+        ux, uy, uz = leg_dir[0]/dln, leg_dir[1]/dln, leg_dir[2]/dln
+        for _si, (_t0, _len, _dy, _dz) in enumerate(((0.80, 1.30, 0.55, 0.20), (0.92, 1.05, 0.85, -0.10))):
+            _bx_ = a_l[0] - leg_dir[0] * (1.0 - _t0)
+            _by_l = a_l[1] - leg_dir[1] * (1.0 - _t0) + _dy * r_t
+            _bz = a_l[2] - leg_dir[2] * (1.0 - _t0) + _dz * r_t
+            _tx = _bx_ + _len * r_t * 0.9 * ux
+            _ty_l = _by_l + _len * r_t * 0.9 * uy
+            _tz = _bz + _len * r_t * 0.9 * uz - _len * r_t * 0.55
+            _p0 = (_bx_, _by_l, _bz)
+            _p1 = (_tx, _ty_l, _tz)
+            if side < 0:
+                _p0 = (_p0[0], -_p0[1], _p0[2])
+                _p1 = (_p1[0], -_p1[1], _p1[2])
+            leg_parts.append((
+                f"tspur_{nm}_{sname}_{_si}",
+                tube_of([_p0, _p1], r_s * 0.34, 7) + " | smooth(42)" + matop("leg"),
+            ))
+
+        # 跗节末端双爪（tarsal claws）：真实蟋蟀跗节末端有两枚弯钩爪，
+        # 用于扒住地面/对手甲壳。左右各一枚，互相对称。
+        _cx, _cy, _cz = t
+        _claw_len = r_s * 1.9
+        for _ci, _cv in enumerate((0.42, -0.42)):
+            _cpx = _cx + _claw_len * 0.80
+            _cpy = _cy + _claw_len * _cv * side
+            _cpz = _cz - _claw_len * 0.72
+            _mid = blend_pts((_cx, _cy, _cz), (_cpx, _cpy, _cpz), 0.42)
+            leg_parts.append((
+                f"claw_{nm}_{sname}_{_ci}",
+                tube_of([(_cx, _cy, _cz), _mid, (_cpx, _cpy, _cpz)], r_s * 0.30, 6)
+                + " | smooth(45)" + matop("leg"),
+            ))
+
 # ---------- wings (tegmina) ----------
 # 两片翅覆盖腹部：用曲面 sheet 或 loft 扁截面。用 loft 扁椭圆更可控。
 # 世界坐标系直接映射：loft 环点 (px,py) 经 rot(0,90,0) 后 -> 世界 (X=-px?, Y=py, Z=?)
@@ -554,6 +612,48 @@ def body_profile(x):
         return (body_st[0][1], body_st[0][2], body_st[0][3])
     last = body_st[-1]
     return (last[1], last[2], last[3])
+
+# ---------- abdominal segment ridges ----------
+# 真实蟋蟀的腹节：平滑腹面上、每节后缘有一圈**硬化棱线**，凸起约 0.1~0.2mm。
+# 这是剖面线级别的特征：900px 检视图上刚好 1~2px 宽，读起来是"体节分界"。
+# 生成方式：在节边界 x 处沿躯干截面取一圈点，用闭合 tube 扫出一圈细棱。
+def abd_ridge(x, r=0.085, lift=0.09, span=0.44, n=22):
+    """在 x 处生成**左右各一段**腹节棱线，只覆盖翅下可见的腹侧弧。
+    翅盖从背中斜坡下包到体侧中部，把腹节线上半圈挡住；真实蟋蟀能看见的也
+    只是翅下缘到腹底这一小段。所以按 ±Y 分两侧各扫一条弧，不跨腹底中线
+    （那里被腹垫/腿挡住，而且闭合一圈会有 2/3 埋在翅下）。"""
+    w, h, cz = body_profile(x)
+    if w <= 0.35 or h <= 0.35:
+        return None
+    a = span * math.pi          # 弧半角（相对腹底 th=pi）
+    parts = []
+    for side in (1, -1):
+        arc = [math.pi - a + (2 * a) * i / (n - 1) for i in range(n)]
+        if side < 0:
+            arc = list(reversed(arc))
+        pts = []
+        for th in arc:
+            base_y = w * math.sin(th) * side
+            base_z = cz + h * math.cos(th)
+            # 椭圆在该点的切向 -> 转 90° 得法线；取朝外那个
+            ty, tz = -h * math.sin(th) * side, w * math.cos(th)
+            ln = math.hypot(ty, tz) or 1.0
+            ny, nz = tz / ln, -ty / ln
+            if ny * base_y + nz * (base_z - cz) < 0:
+                ny, nz = -ny, -nz
+            pts.append((x, base_y + lift * ny, base_z + lift * nz))
+        parts.append(tube_of(pts, r, 6) + " | smooth(45)" + matop("spine"))
+    return parts
+
+abd_rings = []
+for _k in range(1, ABD_N):
+    _x = ABD_X0 + ABD_PITCH * _k
+    if _x > -1.2:      # 最前那条会顶到翅根，略过
+        continue
+    _parts = abd_ridge(_x)
+    if _parts:
+        abd_rings.append((f"abd_ring_{_k}_l", _parts[0]))
+        abd_rings.append((f"abd_ring_{_k}_r", _parts[1]))
 
 def wing(name, side, x0, x1, span0, span1, lift, thick, tip_lift):
     """翅盖（tegmen）：贴着腹部的一层"帐篷面"，但这次是**折叠**过的。
@@ -721,6 +821,8 @@ def add(name, expr):
     parts.append((name, expr))
 
 add("body", body)
+for _nm, _expr in abd_rings:
+    add(_nm, _expr)
 add("pronotum", pron + " | rot(0, 90, 0)")
 add("neck", neck + " | rot(0, 90, 0)")
 add("head", head + " | rot(0, 90, 0)")

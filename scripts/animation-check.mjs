@@ -383,6 +383,13 @@ const materialCheck = await page.evaluate(() => {
     neck: ['neck'],
     antenna: ['ant_l'],
     cerci: ['cer_l_0'],
+    // T4 新增：距刺/跗爪必须和股节走同一条 leg 规则。
+    // 这类名的前两段（tspur/claw）都不在原有的
+    // /^(coxa|femur|knee|tibia|ankle|tarsus|spur)_/ 里，漏写就会静默变体色：
+    // 足上突然出现 6 组和躯干一样亮的刺，画面看着"刺像是掉在蛐蛐身上"。
+    legRef: ['femur_fore_l_a'],
+    tspur: ['tspur_fore_l_0', 'tspur_hind_r_1'],
+    claw: ['claw_fore_l_0', 'claw_hind_r_1'],
   };
   const out = {};
   for (const [k, names] of Object.entries(groups)) {
@@ -406,6 +413,20 @@ record(
   '同名部件没有静默并回默认体色（材质规则命中）',
   resolved.length === familyDiffs.length,
   `相对 body 亮度差>8% 的族 ${resolved.map(([k]) => k).join(',') || '（无）'} / 应有 ${familyDiffs.map(([k]) => k).join(',')}`
+);
+
+// 距刺/跗爪与股节同属 leg 规则，判据是"与股节几乎同色"（上一条只证明它们是
+// 体色之外的东西，这条才证明它们没被错染成别的族）。
+const legRefLum = lumOf('legRef');
+const legSame = ['tspur', 'claw'].map((k) => {
+  const vs = (materialCheck[k] || []).map((x) => x.v).filter((v) => v !== null);
+  const delta = vs.length ? Math.max(...vs.map((v) => Math.abs(v - legRefLum) / (legRefLum || 1))) : 1;
+  return { k, n: vs.length, delta };
+});
+record(
+  '距刺/跗爪走 leg 材质（与股节同色）',
+  legRefLum !== null && legSame.every((x) => x.n > 0 && x.delta < 0.03),
+  legSame.map((x) => `${x.k}=${x.n}个 偏差${(x.delta * 100).toFixed(1)}%`).join(' ') + '（阈值3%）'
 );
 
 await browser.close();

@@ -10,7 +10,9 @@
     "smoke": "node scripts/smoke.mjs",
     "anim": "node scripts/animation-check.mjs",
     "balance": "node scripts/balance.mjs",
-    "test": "node scripts/smoke.mjs && node scripts/balance.mjs"
+    "check:mirror": "node scripts/check-mirror.mjs",
+    "check:abdomen": "node scripts/check-abdomen.mjs",
+    "test": "node scripts/smoke.mjs && node scripts/balance.mjs && node scripts/check-mirror.mjs && node scripts/check-abdomen.mjs"
   },
   "dependencies": {
     "three": "0.170.0",

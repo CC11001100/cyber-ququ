@@ -44,6 +44,11 @@ const views = {
   head:  [0.55, 0.32, 0.42],
   // face：正对脸、略低于头中心 —— 口器（上颚开口/唇基/须）只有从这个角度才看得清
   face:  [1.0, -0.06, 0.0],
+  // vent：从腹侧斜下方看 —— 腹节棱线（abd_ring_*）只在翅下缘到腹底这段可见，
+  // 这个角度是验收"体节分节看得见"的唯一视角（从正面/侧面全被翅盖挡住）
+  vent:  [0.30, -0.75, 0.42],
+  // leglow：低角度斜视足部，看清胫节距刺与跗节双爪
+  leglow: [0.25, -0.45, 0.85],
 };
 const view = params.get('view') || 'iso';
 const dist = size.length() * (parseFloat(params.get('zoom'))||1.25);
@@ -65,11 +70,32 @@ if (only) {
     if (o.isMesh && !pats.some((p) => p.test(o.name))) o.visible = false;
   });
 }
-// target=head：把相机对准头部件包围盒中心（头部特写用；默认对准整模中心）
+// target：把相机对准某个部件的包围盒中心（默认对准整模中心）
+//   head    —— 头部特写（口器/复眼/单眼）
+//   abdomen —— 腹部特写（腹节棱线；腹部是 body 的一部分，没有独立节点，
+//              所以取 body 包围盒靠尾段的 60% 区域来定位）
 let look = center;
-if (params.get('target') === 'head') {
+const tgt = params.get('target');
+if (tgt === 'head') {
   const headNode = root.getObjectByName('head');
   if (headNode) look = new THREE.Box3().setFromObject(headNode).getCenter(new THREE.Vector3());
+} else if (tgt === 'abdomen') {
+  const bodyNode = root.getObjectByName('body');
+  if (bodyNode) {
+    // body 是头尾长轴上的整体网格：取包围盒靠尾端 55%~100% 的区段当作腹部
+    const bb = new THREE.Box3().setFromObject(bodyNode);
+    const lo = bb.min.x + (bb.max.x - bb.min.x) * 0.0;
+    const hi = bb.min.x + (bb.max.x - bb.min.x) * 0.55;
+    const sub = new THREE.Box3(
+      new THREE.Vector3(lo, bb.min.y, bb.min.z),
+      new THREE.Vector3(hi, bb.max.y, bb.max.z)
+    );
+    look = sub.getCenter(new THREE.Vector3());
+  }
+} else if (tgt) {
+  // target=<任意部件名>：直接对准该部件包围盒中心（足部/翅/触角特写用）
+  const node = root.getObjectByName(tgt);
+  if (node) look = new THREE.Box3().setFromObject(node).getCenter(new THREE.Vector3());
 }
 cam.position.copy(look).addScaledVector(v, dist);
 cam.lookAt(look);

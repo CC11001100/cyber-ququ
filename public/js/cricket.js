@@ -31,7 +31,9 @@ function ruleFor(partName) {
   const base = String(partName || '').replace(/_?(fore|mid|hind)(_l|_r)?$/, '').replace(/_l$|_r$/, '');
   if (MATERIAL_RULES[partName]) return MATERIAL_RULES[partName];
   const n = String(partName || '');
-  if (/^(coxa|femur|knee|tibia|ankle|tarsus|spur)_/.test(n)) return MATERIAL_RULES.leg;
+  // tspur（胫节距刺）/ claw（跗爪）同样是足部附件，别漏在正则外 ——
+  // 漏掉就会静默 fallback 成体色，animation-check 的材质断言会抓住。
+  if (/^(coxa|femur|knee|tibia|ankle|tarsus|spur|tspur|claw)_/.test(n)) return MATERIAL_RULES.leg;
   if (/^abd_ring_/.test(n)) return MATERIAL_RULES.spine;
   // 口器：上颚(基节/齿尖)、唇基(后片/前片)是硬化深色片
   if (/^(mand_|clypeus)/.test(n)) return MATERIAL_RULES.pron;
