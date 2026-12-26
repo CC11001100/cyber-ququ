@@ -12,7 +12,8 @@
     "balance": "node scripts/balance.mjs",
     "check:mirror": "node scripts/check-mirror.mjs",
     "check:abdomen": "node scripts/check-abdomen.mjs",
-    "test": "node scripts/smoke.mjs && node scripts/balance.mjs && node scripts/check-mirror.mjs && node scripts/check-abdomen.mjs"
+    "modelcheck": "node scripts/model-check.mjs --strict",
+    "test": "node scripts/smoke.mjs && node scripts/balance.mjs && node scripts/check-mirror.mjs && node scripts/check-abdomen.mjs && node scripts/model-check.mjs --strict"
   },
   "dependencies": {
     "three": "0.170.0",

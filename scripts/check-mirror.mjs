@@ -27,7 +27,14 @@ for (let i = 0; i < argv.length; i++) {
 const defaultPats = [/^(tspur|claw)_/, /^eye_/, /^spur_hind_/, /^antbase_/];
 const usePats = pats.length ? pats : defaultPats;
 
-const SPECIES = ['tiger', 'assassin'];
+// 品种列表从 assets/models 目录自动发现：新增品种不应需要手改这个文件。
+// （曾经写死 ['tiger','assassin']，加第三款后静默漏检。）
+const MODELS_DIR = path.join(ROOT, 'assets/models');
+const SPECIES = fs
+  .readdirSync(MODELS_DIR)
+  .filter((f) => /^cricket_[a-z0-9_-]+\.glb$/.test(f))
+  .map((f) => f.replace(/^cricket_|\.glb$/g, ''))
+  .sort();
 let totalBad = 0;
 let totalPairs = 0;
 

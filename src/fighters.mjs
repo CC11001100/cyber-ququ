@@ -39,6 +39,35 @@ export const FIGHTER_VARIANTS = {
     skills: ['bump', 'charge', 'swipe', 'guard'],
     ai: { aggression: 0.58, preferredGapM: 0.028, guardChance: 0.3 },
   },
+  // 铁甲霜虬：第三个品种。定位是「重甲 · 守桩型」——比 tiger 更慢、更能扛、
+  // 更不容易被顶翻，但攻击低。与前两款形成三角形：
+  //   tiger    顶翻型（攻高、平衡低）
+  //   assassin 闪袭型（速度最快、最脆）
+  //   ironfrost 守桩型（速度最慢、最抗顶、输出最低）
+  // 体型 size 1.16 是三款里最大的，与模型剪影（最矮最宽，体长宽比 1.75）一致：
+  // 矮而宽在俯视图上占地最广，冲撞时也最难被从侧面掀翻。
+  ironfrost: {
+    id: 'ironfrost',
+    displayName: '铁甲霜虬',
+    tagline: '重甲 · 守桩型',
+    archetype: '守桩型',
+    size: 1.16,
+    palette: {
+      // 霜蓝灰 + 铁锈高光：三款里唯一偏冷的色系，暗场下与赤/青两色不混
+      body: '#3a4148',
+      accent: '#5e7580',
+      highlight: '#b9cdd6',
+      wing: '#46545c',
+      eye: '#0a0806',
+    },
+    // 数值经平衡性回归迭代拟定：初版 defense 1.14 / balanceResist 1.24 /
+    // maxHp 124 在 normal 难度下对 assassin 形成 68% 的系统性偏差
+    // （刺客打不动、拖到时间耗尽判负）。收窄到下面一档后回到 35%~65%。
+    stats: { maxHp: 110, attack: 0.95, defense: 1.04, speed: 0.86, balanceResist: 1.14 },
+    body: { ...BODY },
+    skills: ['bump', 'charge', 'swipe', 'guard'],
+    ai: { aggression: 0.4, preferredGapM: 0.019, guardChance: 0.7 },
+  },
 };
 
 export const VARIANT_IDS = Object.keys(FIGHTER_VARIANTS);

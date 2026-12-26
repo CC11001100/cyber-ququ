@@ -7,6 +7,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 const MODELS = {
   tiger: '/assets/models/cricket_tiger.glb',
   assassin: '/assets/models/cricket_assassin.glb',
+  ironfrost: '/assets/models/cricket_ironfrost.glb',
 };
 const DEFAULT_VARIANT = 'tiger';
 

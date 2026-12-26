@@ -154,6 +154,24 @@ VARIANTS = {
         hind_bulge=0.88,
         spur_len=0.88,
     ),
+    # 铁甲霜虬：第三个品种，走「矮胖 + 扁 + 硬壳」的第三条剪影路线。
+    # 前两款是"重而方"与"轻而长"，体长宽比 2.29 / 4.12（差异 80%）。
+    # 这一款要在两者之外：更**扁**（body_h 压到 0.78，背甲像铺开的瓦）、
+    # 更**宽**（body_w 抬到 1.42，几乎是坦克的横向比例）、体长再压短（0.84），
+    # 于是体长宽比落到 ~1.9，比 tiger 还矮一档，三款两两差 >15%。
+    # 腿用最短最粗档（leg_r 1.34 但 leg_spread 0.80，像贴地的支撑柱），
+    # 触角短而粗（0.72），头上将加一对甲质角突（见 armor_horn 段）。
+    "ironfrost": dict(
+        body_w=1.42, body_h=0.78,
+        body_len=0.84,
+        leg_r=1.34,
+        leg_spread=0.80,
+        head_w=1.22, head_h=0.86, head_len=0.88,
+        antenna=0.72,
+        wing_span=1.10,                # 宽背甲，翅盖铺得更开
+        hind_bulge=1.06,
+        spur_len=0.95,
+    ),
 }
 import sys
 VARIANT = "tiger"
@@ -646,9 +664,13 @@ def abd_ridge(x, r=0.085, lift=0.09, span=0.44, n=22):
     return parts
 
 abd_rings = []
+# 最前一条棱线会顶到翅根，要略过。阈值必须按体长缩放（bx(-1.2)），
+# 不能写死绝对 mm：体长倍率 0.84 时同一条硬阈值会让最前一条整段消失，
+# ironfrost 因此比另两款少一对棱线（8 条 vs 9 条）。
+_abd_front_limit = bx(-1.2)
 for _k in range(1, ABD_N):
     _x = ABD_X0 + ABD_PITCH * _k
-    if _x > -1.2:      # 最前那条会顶到翅根，略过
+    if _x > _abd_front_limit:      # 太靠前的会顶到翅根
         continue
     _parts = abd_ridge(_x)
     if _parts:

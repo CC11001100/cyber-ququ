@@ -1,9 +1,14 @@
 // 端到端冒烟：启动临时服务 -> 校验全部 API 行为 -> 关停。
 // 断言失败会以非零退出码结束，可直接作为 CI 步骤。
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createApp } from '../server/index.mjs';
 import { WebSocket } from 'ws';
 import { readGltfPartBounds, boundsSizeMm, gltfNodeNames } from './lib/gltf-bounds.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const results = [];
 function check(name, fn) {
@@ -38,7 +43,9 @@ check('meta 暴露坐标/技能/端点', async () => {
   for (const s of ['state', 'intent', 'skill', 'controller', 'reset']) {
     assert.ok(body.endpoints[s], `缺少端点 ${s}`);
   }
-  assert.equal(body.fighters.length, 2);
+  // 品种数量随建模迭代增长，不写死具体数字；只要求至少三款且 id 唯一
+  assert.ok(body.fighters.length >= 3, `/meta.fighters 只有 ${body.fighters.length} 款`);
+  assert.equal(new Set(body.fighters.map((f) => f.id)).size, body.fighters.length, '/meta.fighters 有重复 id');
 });
 
 check('arena 返回地形与高度网格', async () => {
@@ -202,6 +209,42 @@ check('重置可切换蛐蛐品种', async () => {
   assert.equal(s.fighters[1].variant, 'tiger');
 });
 
+check('第三品种 ironfrost 可被 /reset 装载并被 /meta 暴露', async () => {
+  // 新增品种时最容易漏的两处：模型已生成但服务端没注册（/reset 报 BAD_VARIANT），
+  // 或注册了但 /meta 的 fighters 列表没带上（前端 paletteOf 找不到配色，
+  // 蛐蛐会用兜底色，画面看着像"另一款"）。两边都断言。
+  const meta = (await api('/meta')).body;
+  const def = meta.fighters.find((f) => f.id === 'ironfrost');
+  assert.ok(def, '/meta.fighters 未暴露 ironfrost');
+  assert.ok(def.name && def.tagline && def.stats, 'ironfrost 的 /meta 字段不全');
+  assert.ok(def.palette && def.palette.body, 'ironfrost 缺少 palette.body');
+
+  const r = await post('/reset', { variantA: 'ironfrost', variantB: 'ironfrost', autoRematch: false });
+  assert.equal(r.status, 200);
+  const s = (await api('/state')).body.snapshot;
+  assert.equal(s.fighters[0].variant, 'ironfrost');
+  assert.equal(s.fighters[1].variant, 'ironfrost');
+
+  // 用中文显示名解析（resolveVariantKey 支持 displayName）
+  const r2 = await post('/reset', { variantA: '铁甲霜虬', variantB: 'tiger', autoRematch: false });
+  assert.equal(r2.status, 200, '中文显示名未能解析为 ironfrost');
+  const s2 = (await api('/state')).body.snapshot;
+  assert.equal(s2.fighters[0].variant, 'ironfrost');
+});
+
+check('三款模型文件都可通过静态路由获取', async () => {
+  for (const v of ['tiger', 'assassin', 'ironfrost']) {
+    const r = await fetch(`${url}/assets/models/cricket_${v}.glb`);
+    assert.equal(r.status, 200, `${v} 模型 404`);
+    // 不要看 content-length：静态路由可能用 chunked 传输而不带这个头
+    // （实测返回 0，导致误判"残包"）。直接量实际字节数并校验 GLB 魔数。
+    const buf = Buffer.from(await r.arrayBuffer());
+    assert.ok(buf.length > 100_000, `${v} 模型只有 ${buf.length} 字节，可能是残包`);
+    assert.equal(buf.subarray(0, 4).toString('ascii'), 'glTF', `${v} 模型不是合法 GLB（魔数不对）`);
+    assert.equal(buf.readUInt32LE(8), buf.length, `${v} 模型文件长度与 GLB 头声明不一致`);
+  }
+});
+
 check('WebSocket：welcome / state / ack', async () => {
   const wsUrl = `ws://127.0.0.1:${port}/ws`;
   await new Promise((resolve, reject) => {
@@ -282,7 +325,14 @@ check('模型比例合理（像蛐蛐而不是别的虫子）', async () => {
   // 把「长得像蛐蛐」变成可回归的断言。真实蟋蟀的比例区间：
   //   体长 / 体宽 ≈ 2.5~4.5、头宽 / 胸宽 ≈ 0.5~0.85、头长 / 体长 ≈ 0.15~0.35
   // 偏离这些区间通常意味着建模改坏了（例如头做得比胸还大）。
-  for (const variant of ['tiger', 'assassin']) {
+  // 品种列表从模型目录发现：新增品种不该需要手改这里（曾经写死两款，
+  // 第三款上线后这项断言对它静默跳过）。
+  const variants = fs
+    .readdirSync(path.join(ROOT, 'assets/models'))
+    .filter((f) => /^cricket_[a-z0-9_-]+\.glb$/.test(f))
+    .map((f) => f.replace(/^cricket_|\.glb$/g, ''));
+  assert.ok(variants.length >= 3, `模型目录里只有 ${variants.length} 款，至少应有三款`);
+  for (const variant of variants) {
     const res = await fetch(`${url}/assets/models/cricket_${variant}.glb`);
     const buf = Buffer.from(await res.arrayBuffer());
     const b = readGltfPartBounds(buf, ['body', 'head', 'pronotum', 'neck']);
@@ -307,7 +357,9 @@ check('模型比例合理（像蛐蛐而不是别的虫子）', async () => {
   }
 });
 
-check('两颗模型剪影可区分（体长宽比差异 > 15%）', async () => {
+check('各款模型剪影两两可区分（体长宽比差异 > 15%）', async () => {
+  // 从"两颗模型"改成"任意两款模型"：三款上线后，"玩家能不能一眼分出谁是谁"
+  // 就不能只靠 tiger vs assassin 这一对来保证 —— 必须所有配对都拉开。
   const read = async (v) => {
     const res = await fetch(`${url}/assets/models/cricket_${v}.glb`);
     return Buffer.from(await res.arrayBuffer());
@@ -317,10 +369,21 @@ check('两颗模型剪影可区分（体长宽比差异 > 15%）', async () => {
     const [len, w] = boundsSizeMm(b.body);
     return len / w;
   };
-  const rTiger = ratio(await read('tiger'));
-  const rAssassin = ratio(await read('assassin'));
-  const diff = Math.abs(rTiger - rAssassin) / Math.min(rTiger, rAssassin);
-  assert.ok(diff > 0.15, `两款剪影差异只有 ${(diff * 100).toFixed(1)}%（要求 >15%）：tiger ${rTiger.toFixed(2)} vs assassin ${rAssassin.toFixed(2)}`);
+  const variants = fs
+    .readdirSync(path.join(ROOT, 'assets/models'))
+    .filter((f) => /^cricket_[a-z0-9_-]+\.glb$/.test(f))
+    .map((f) => f.replace(/^cricket_|\.glb$/g, ''));
+  const ratios = {};
+  for (const v of variants) ratios[v] = ratio(await read(v));
+  const bad = [];
+  for (let i = 0; i < variants.length; i++) {
+    for (let j = i + 1; j < variants.length; j++) {
+      const a = variants[i], b = variants[j];
+      const diff = Math.abs(ratios[a] - ratios[b]) / Math.min(ratios[a], ratios[b]);
+      if (diff <= 0.15) bad.push(`${a} ${ratios[a].toFixed(2)} vs ${b} ${ratios[b].toFixed(2)} 差 ${(diff * 100).toFixed(1)}%`);
+    }
+  }
+  assert.equal(bad.length, 0, `剪影差异不足 15%：${bad.join('；')}`);
 });
 
 check('未知端点返回 404 JSON', async () => {

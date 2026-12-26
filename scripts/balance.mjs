@@ -56,21 +56,26 @@ for (const a of DIFFS) {
 }
 
 // 交换 A/B 变体后应仍接近 50%
+// 三款品种的两两交换都要验：单对交换通过只证明这一对的先手偏差为零，
+// 新增品种可能自带系统性优势（比如更抗顶就更容易靠时间耗尽判胜）。
+const PAIRS = [['tiger', 'assassin'], ['tiger', 'ironfrost'], ['assassin', 'ironfrost']];
 for (const d of ['normal', 'hard']) {
-  let aWins = 0;
-  let n = 0;
-  for (const seed of SEEDS) {
-    for (const swap of [false, true]) {
-      const f = play(seed, d, d, swap ? 'assassin' : 'tiger', swap ? 'tiger' : 'assassin');
-      if (f.winner === 'A') aWins += 1;
-      n += 1;
+  for (const [va, vb] of PAIRS) {
+    let aWins = 0;
+    let n = 0;
+    for (const seed of SEEDS) {
+      for (const swap of [false, true]) {
+        const f = play(seed, d, d, swap ? vb : va, swap ? va : vb);
+        if (f.winner === 'A') aWins += 1;
+        n += 1;
+      }
     }
-  }
-  const pct = Math.round((aWins / n) * 100);
-  console.log(`A 侧胜率（${d} 难度，交换品种）：${pct}%`);
-  if (pct < 35 || pct > 65) {
-    console.log(`✗ 存在系统性先手偏差：${d} 难度 A 胜率 ${pct}%`);
-    failures += 1;
+    const pct = Math.round((aWins / n) * 100);
+    console.log(`A 侧胜率（${d} 难度，${va}↔${vb} 交换）：${pct}%`);
+    if (pct < 35 || pct > 65) {
+      console.log(`✗ 存在系统性偏差：${d} 难度 ${va}↔${vb} 交换后 A 胜率 ${pct}%`);
+      failures += 1;
+    }
   }
 }
 

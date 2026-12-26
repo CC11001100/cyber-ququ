@@ -20,7 +20,12 @@ import { fileURLToPath } from 'url';
 import { readGltfPartBounds, gltfNodeNames, boundsSizeMm } from './lib/gltf-bounds.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SPECIES = ['tiger', 'assassin'];
+const MODELS_DIR = path.join(ROOT, 'assets/models');
+const SPECIES = fs
+  .readdirSync(MODELS_DIR)
+  .filter((f) => /^cricket_[a-z0-9_-]+\.glb$/.test(f))
+  .map((f) => f.replace(/^cricket_|\.glb$/g, ''))
+  .sort();
 
 let fail = 0;
 const bad = (msg) => { console.log(`  ✗ ${msg}`); fail++; };
