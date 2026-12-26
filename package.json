@@ -14,7 +14,8 @@
     "check:abdomen": "node scripts/check-abdomen.mjs",
     "modelcheck": "node scripts/model-check.mjs --strict",
     "check:material": "node scripts/material-check.mjs",
-    "test": "node scripts/smoke.mjs && node scripts/balance.mjs && node scripts/check-mirror.mjs && node scripts/check-abdomen.mjs && node scripts/model-check.mjs --strict && node scripts/material-check.mjs",
+    "check:eye": "node scripts/check-eye.mjs",
+    "test": "node scripts/smoke.mjs && node scripts/balance.mjs && node scripts/check-mirror.mjs && node scripts/check-abdomen.mjs && node scripts/model-check.mjs --strict && node scripts/material-check.mjs && node scripts/check-eye.mjs",
     "check:snapshot": "node scripts/snapshot-check.mjs",
     "check:snapshot:update": "node scripts/snapshot-check.mjs --update"
   },

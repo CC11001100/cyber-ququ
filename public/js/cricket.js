@@ -31,6 +31,16 @@ export const MATERIAL_RULES = {
   rim:      { role: 'body',   shade: 1.18, rough: 0.30, metal: 0.22, gloss: 0.75 },
   // 口器硬片（上颚基节）：与齿尖同族但更亮一档，齿尖才显形
   tooth:    { role: 'body',   shade: 0.45, rough: 0.34, metal: 0.30 },
+  // 角膜（T8）：复眼外那层亮壳。role 仍走 eye，但**开顶点色**（见 tint 里
+  // 靠 cornea 单独判断）：它需要那层纵向渐变才会有"球面玻璃"的体积感，
+  // 而眼珠本身关掉顶点色是为了不被渐变吞成纯黑。
+  //
+  // shade 1.40 是实测定的，不是拍脑袋：face 特写（zoom 0.30）下统计
+  // 「眼部像素 p99 / 周围头壳 p99」，shade 1.00 时 ironfrost 只有 1.13（头壳
+  // 自己就有一片大高光，基准被抬高），1.50 时 1.26、1.40 时约 1.24——
+  // 验收线是 1.20，取 1.40 让三款都留有余量。再往上（1.65）只会让壳接近
+  // 纯白壳、丢掉"玻璃"的读法。
+  cornea:   { role: 'eye',    isCornea: true, shade: 1.40, rough: 0.08, metal: 0.18, gloss: 1.0 },
 };
 
 // ---- 品种专属覆盖：三款在游戏光源下必须能一眼区分 ----
@@ -82,7 +92,9 @@ function variantRule(variant, family) {
   return table['_' + family] ?? null;
 }
 
-function ruleFor(partName, variant) {
+// 部件名 → 材质规则（含品种覆盖）。页面里 buildRig 用它，检查脚本
+// （material-check / check-eye）也直接 import 这一份 —— 不在测试里另抄映射。
+export function ruleFor(partName, variant) {
   const base = String(partName || '').replace(/_?(fore|mid|hind)(_l|_r)?$/, '').replace(/_l$|_r$/, '');
   // family = 这张表里的键名（body/wing/leg/spine/…）；品种覆盖按它查，
   // 不能按 rule.role 查 —— role 只有 body/wing/eye 三种，腿和尾须都会被
@@ -108,6 +120,11 @@ function ruleFor(partName, variant) {
   if (/^eye_rim_/.test(n)) return resolve(MATERIAL_RULES.rim, 'rim');
   // 单眼：三颗小珠，与复眼同材质
   if (/^ocellus/.test(n)) return resolve(MATERIAL_RULES.eye, 'eye');
+  // T8 角膜（cornea_l/cornea_r）**不需要**单独分支：剥掉 _l/_r 后 base 就是
+  // 'cornea'，末尾的 `MATERIAL_RULES[base]` 直接命中角膜规则，family 也传
+  // 'cornea'（品种覆盖按它查）。曾经加过一条 `^cornea_(l|r)$` 的显式分支，
+  // 变异验证（把它删掉）17 项断言全绿 —— 说明它只是重复，删掉以免读者以为
+  // 角膜靠特殊路径才生效。
 
   // ---- 部件名与表键不一致的别名 ----
   // GLB 节点名来自 gen_cricket.py 的 add()，与材质表的键不是同一套词：
@@ -129,10 +146,15 @@ function tint(baseMat, rule, palette, hasUV = false) {
   const mat = baseMat.clone();
   // 复眼与我方骨架色几乎纯黑，顶点色只会让它在暗处彻底消失；其余部件开顶点色
   // 让 GLB 烘焙的纵向渐变（背亮腹暗）参与光照。
-  mat.vertexColors = rule.role !== 'eye';
+  // cornea（T8）虽然是 role=eye，却必须开顶点色：它是"玻璃壳"，需要渐变来
+  // 呈现球面体积；而眼珠本身关掉顶点色是为了不被渐变吞成纯黑。这里是
+  // 对角膜的单点例外，不是把 eye 族整体放开。
+  const isCornea = !!rule.isCornea;
+  mat.vertexColors = isCornea || rule.role !== 'eye';
   const pBody = new THREE.Color(palette.body);
   const pWing = new THREE.Color(palette.wing);
-  const src = rule.role === 'wing' ? pWing.clone().lerp(pBody, 0.30)
+  const src = isCornea ? new THREE.Color(palette.highlight || palette.accent || palette.body)
+    : rule.role === 'wing' ? pWing.clone().lerp(pBody, 0.30)
     : rule.role === 'eye' ? new THREE.Color(palette.eye || '#0c0906')
     : pBody;
   mat.color.copy(src).multiplyScalar(rule.shade ?? 1);

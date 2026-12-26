@@ -27,8 +27,8 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import os from 'node:os';
-import zlib from 'node:zlib';
 import { chromium } from 'playwright';
+import { readPng, diffRatioOf } from './lib/png.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MODELS_DIR = path.join(ROOT, 'assets/models');
@@ -62,82 +62,6 @@ const species = only.length ? all.filter((s) => only.includes(s)) : all;
 if (species.length === 0) {
   console.error(`没有匹配的模型（可选：${all.join(', ')}）`);
   process.exit(2);
-}
-
-/** 读出 PNG 的像素（RGBA），返回 {w,h,data}。只支持 8bit RGB/RGBA 非隔行。 */
-function readPng(buf) {
-  if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error('不是 PNG');
-  let p = 8;
-  let w = 0;
-  let h = 0;
-  let bitDepth = 0;
-  let colorType = 0;
-  let interlace = 0;
-  let idat = [];
-  while (p < buf.length) {
-    const len = buf.readUInt32BE(p);
-    const type = buf.toString('ascii', p + 4, p + 8);
-    const body = buf.subarray(p + 8, p + 8 + len);
-    if (type === 'IHDR') {
-      w = body.readUInt32BE(0);
-      h = body.readUInt32BE(4);
-      bitDepth = body[8];
-      colorType = body[9];
-      interlace = body[12];
-    } else if (type === 'IDAT') {
-      idat.push(body);
-    } else if (type === 'IEND') break;
-    p += 12 + len;
-  }
-  if (bitDepth !== 8 || interlace !== 0) throw new Error(`不支持的 PNG（depth=${bitDepth} interlace=${interlace}）`);
-  const channels = { 0: 1, 2: 3, 4: 2, 6: 4 }[colorType];
-  if (!channels) throw new Error(`不支持的 colorType=${colorType}`);
-
-  // 用 zlib 解压再逐行反滤（PNG 的 5 种滤波器）
-  const raw = zlib.inflateSync(Buffer.concat(idat));
-  const stride = w * channels;
-  const out = Buffer.alloc(w * h * 4);
-  let prev = Buffer.alloc(stride);
-  for (let y = 0; y < h; y++) {
-    const ft = raw[y * (stride + 1)];
-    const line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
-    const cur = Buffer.alloc(stride);
-    for (let i = 0; i < stride; i++) {
-      const a = i >= channels ? cur[i - channels] : 0;
-      const b = prev[i];
-      const c = i >= channels ? prev[i - channels] : 0;
-      let v = line[i];
-      if (ft === 1) v += a;
-      else if (ft === 2) v += b;
-      else if (ft === 3) v += Math.floor((a + b) / 2);
-      else if (ft === 4) {
-        const pa = Math.abs(b - c);
-        const pb = Math.abs(a - c);
-        const pc = Math.abs(a + b - 2 * c);
-        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-      }
-      cur[i] = v & 0xff;
-    }
-    for (let x = 0; x < w; x++) {
-      const si = x * channels;
-      const di = (y * w + x) * 4;
-      out[di] = cur[si];
-      out[di + 1] = channels >= 3 ? cur[si + 1] : cur[si];
-      out[di + 2] = channels >= 3 ? cur[si + 2] : cur[si];
-      out[di + 3] = channels === 4 ? cur[si + 3] : 255;
-    }
-    prev = cur;
-  }
-  return { w, h, data: out };
-}
-
-function diffRatioOf(a, b) {
-  if (a.w !== b.w || a.h !== b.h) return 1;
-  let n = 0;
-  for (let i = 0; i < a.data.length; i += 4) {
-    if (a.data[i] !== b.data[i] || a.data[i + 1] !== b.data[i + 1] || a.data[i + 2] !== b.data[i + 2]) n++;
-  }
-  return n / (a.w * a.h);
 }
 
 const browser = await chromium.launch({

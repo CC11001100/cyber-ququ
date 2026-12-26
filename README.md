@@ -294,8 +294,9 @@ scripts/balance.mjs 难度矩阵与三品种两两胜率回归
 scripts/check-mirror.mjs 左右镜像对称几何断言（三款共 54 对）
 scripts/check-abdomen.mjs 腹部体节棱线 + 距刺/跗爪几何断言
 scripts/model-check.mjs  部件间几何体检（脱离/重叠/退化/整体尺度）
-scripts/material-check.mjs 材质差异自检（26 项：品种手感参数、材质共享、COLOR_0 生效）
-scripts/animation-check.mjs 动画/材质自检（16 项，含「改名后静默失去材质」检测）
+scripts/material-check.mjs 材质差异自检（30 项：品种手感参数、材质共享、COLOR_0 生效）
+scripts/check-eye.mjs 复眼可读性（14 项：face 特写眼区 p99 高于周围头壳 20%、高光确实来自角膜）
+scripts/animation-check.mjs 动画/材质自检（17 项，含「改名后静默失去材质」检测）
 scripts/inspect-model.mjs + model-inspector.html  逐视角模型截图（/__insp）
 scripts/render.js  Playwright 截图自检
 ```
@@ -306,8 +307,9 @@ scripts/render.js  Playwright 截图自检
 npm test                # 冒烟（23 项）+ 平衡性回归 + 镜像/腹节/几何体检 + 材质差异，任一失败退出码非 0
 npm start               # 另开终端
 node scripts/render.js /tmp        # 截图自检：页面无错误、蛐蛐在安全区
-npm run anim                       # 动画/材质自检（16 项）：腿在动、三角步态反相、技能姿态、材质命中
-npm run check:material             # 材质差异自检（26 项，自己起临时服务，不需要 npm start）
+npm run anim                       # 动画/材质自检（17 项）：腿在动、三角步态反相、技能姿态、材质命中
+npm run check:material             # 材质差异自检（30 项，自己起临时服务，不需要 npm start）
+npm run check:eye                  # 复眼可读性（14 项，自己起临时服务 + SwiftShader 截图）
 npm run check:snapshot             # 截图回归（需服务端）：与基线逐像素比对，改材质会被抓
 npm run check:snapshot:update      # 确认画面变化符合预期后重建基线（基线入 git）
 node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8 视角模型截图
@@ -316,7 +318,7 @@ node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8
 注意 `npm test` 不需要服务端（每个脚本自己起 in-process app），而 `render.js` / `check:snapshot`
 需要 `npm start` 先跑起来，所以没串进 `npm test`——改模型或改 `cricket.js` 材质之后要单独跑一次。
 
-`npm test` 由六个脚本串联而成，分开也能单独跑：
+`npm test` 由七个脚本串联而成，分开也能单独跑：
 
 | npm 脚本 | 脚本 | 查什么 |
 |---|---|---|
@@ -326,6 +328,7 @@ node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8
 | `npm run check:abdomen` | `check-abdomen.mjs` | 腹节棱线数量/等距/贴腹、距刺与跗爪贴住跗节 |
 | `npm run modelcheck` | `model-check.mjs --strict` | 部件间几何体检（见下） |
 | `npm run check:material` | `material-check.mjs` | 三款材质族逐项比对设计表 + 材质共享 + COLOR_0 生效（见下） |
+| `npm run check:eye` | `check-eye.mjs` | face 特写眼区 p99 比周围头壳高 ≥20%，且关掉角膜后亮度明显下降（见下） |
 | `npm run check:snapshot` | `snapshot-check.mjs` | 截图回归：真实材质渲染 vs 基线逐像素比对（需服务端） |
 
 品种列表在 `check-mirror.mjs` / `check-abdomen.mjs` / `smoke.mjs` 里都**从
@@ -347,8 +350,8 @@ node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8
 - **退化**：任一轴 < 0.05mm 的部件（某个乘法写错，部件缩成一点）。
 - **整体尺度**：整只虫子 X 跨越（含触角/尾须）需在 45~100mm。
 
-三个品种实测：tiger 151 部件 / 11388 三角面 / 65.2mm，assassin 151 / 11452 / 79.9mm，
-ironfrost 151 / 11452 / 59.8mm；最紧关节间隙 0.85~3.15mm，最严重重叠 6.3%，退化 0。
+三个品种实测：tiger 153 部件 / 13396 三角面 / 65.2mm，assassin 153 / 13460 / 79.9mm，
+ironfrost 153 / 13460 / 59.8mm；最紧关节间隙 0.85~3.15mm，最严重重叠 0%，退化 0。
 
 **变异验证**（证明它真会报错，而不是永远绿）：把 `gen_cricket.py` 里 head 站表的 X
 全部 `+5.0`，重新生成 tiger，再用同一检查器跑：
@@ -359,7 +362,7 @@ node scripts/model-check.mjs /tmp/mut_head_x5.glb   # 参数可直接给 .glb �
 # → ✗ 关节断开 3.97mm：head ↔ neck（阈值 1mm）   退出码 1
 ```
 
-### `scripts/material-check.mjs`：品种材质差异自检（26 项）
+### `scripts/material-check.mjs`：品种材质差异自检（30 项）
 
 截图回归能抓到"画面变了"，但抓不到"**三款是否真的各有差异**"——三款一起被压暗
 （或三款一起走同一档手感参数），截图回归反而可能因为基线同步更新而全绿。这个脚本
@@ -368,10 +371,10 @@ node scripts/model-check.mjs /tmp/mut_head_x5.glb   # 参数可直接给 .glb �
 
 | 断言 | 拦什么 |
 |---|---|
-| 三款各 11 个材质族全部命中 | `ruleFor` 的正则/别名漏了某族 → 静默 fallback 成体色 |
-| 同族部件共用一个材质实例（11 个实例 / 151 部件） | 共享键混进部件名/基材名/uuid → 参数相同的部件被拆成多个实例 |
-| 10 族开 `vertexColors` 且有 `color` 几何属性，eye 关 1 个 | `tint()` 没把 COLOR_0 接上（"GLB 里有 COLOR_0"其实白做） |
-| 10 个族的 rough/metal **逐项精确等于** `MATERIAL_RULES` 叠加 `VARIANT_RULES` | 品种覆盖查错键（曾按 `rule.role` 查，role 只有 3 种 → 腿/尾须差异被吃掉） |
+| 三款各 12 个材质族全部命中 | `ruleFor` 的正则/别名漏了某族 → 静默 fallback 成体色 |
+| 同族部件共用一个材质实例（12 个实例 / 153 部件） | 共享键混进部件名/基材名/uuid → 参数相同的部件被拆成多个实例 |
+| 11 族开 `vertexColors` 且有 `color` 几何属性，eye 关 1 个（cornea 虽属 eye 语义但必须开） | `tint()` 没把 COLOR_0 接上（"GLB 里有 COLOR_0"其实白做） |
+| 11 个族的 rough/metal **逐项精确等于** `MATERIAL_RULES` 叠加 `VARIANT_RULES` | 品种覆盖查错键（曾按 `rule.role` 查，role 只有 3 种 → 腿/尾须差异被吃掉） |
 | leg / spine 的取值不等于 body 那档 | 上面那条的专门守卫（按 role 查时两者会全等于 body） |
 | 最高 metal ≤ 0.55 | 无 envMap 时高 metal 把 diffuse 抽干 → 黑成剪影 |
 | 三款体色线性亮度 ≥ 0.03，且两两比值 ≥ 1.5 | 冷色品种在暖光下渲染成黑块（实测刺客 #1b2a1e 亮度 0.020） |
@@ -383,8 +386,8 @@ node scripts/model-check.mjs /tmp/mut_head_x5.glb   # 参数可直接给 .glb �
 **变异验证**（改一处 → 断言必须 FAIL → 还原 → PASS，三条都实做过）：
 1. 品种覆盖改回按 `rule.role` 查 → 8 条 FAIL（leg/pron/head/spine/antenna/cerci/rim/tooth
    全部报"期望 0.70 实得 0.56"）
-2. `mat.vertexColors = false` → 3 条 FAIL（COLOR_0 生效 0/10 族）
-3. 共享键追加 `${base.name}` → 3 条 FAIL（13 个实例 / 11 个族，"被拆开"明细直接指出）
+2. `mat.vertexColors = false` → 3 条 FAIL（COLOR_0 生效 0/11 族）
+3. 共享键追加 `${base.name}` → 3 条 FAIL（13 个实例 / 12 个族，"被拆开"明细直接指出）
    这条第一次没测出来：旧断言只看"实例总数 ≤ 族数+2"（13 恰好在上限内），
    正是为了拦住它才把断言改成语义化的"同族共用一个实例"。
 
@@ -412,6 +415,42 @@ node scripts/model-check.mjs /tmp/mut_head_x5.glb   # 参数可直接给 .glb �
 [assassin] FAIL    iso 0.634%  side 0.466%  top 0.815%  vent 0.334%   （阈值 0.20%）
 ```
 改回原值后重建基线，复跑三款 4 视角全部 0.000%。
+
+### `scripts/check-eye.mjs`：复眼可读性（14 项）
+
+几何体检、材质表比对、截图回归三层都有「眼睛」的盲区：
+
+- 复眼基色是 `#0a0806`（近黑），场景里**没有 envMap**，ACES 曝光 0.66 下
+  复眼渲染成一颗纯黑洞 —— 几何全绿、材质表全对、截图回归因为基线同步更新也全绿，
+  但玩家看到的头是"没有眼睛"的。
+- T8 的解法不是把眼珠提亮（会变成灰球、丢掉"复眼"的读法），而是给复眼加一层
+  **角膜壳**（`cornea_l` / `cornea_r`：眼珠同心、半径 1.06 倍、球心沿体侧外法线推
+  0.12r、走 `palette.highlight`、roughness 0.08），方向光在壳面留一个锐利高光点。
+- 这个脚本量的是"这个高光真的跳出来了吗"。它不靠坐标、不放基准点：
+
+| 断言 | 量法 | 拦什么 |
+|---|---|---|
+| 眼区 p99 ≥ 周围头壳 p99 × 1.20 | A 图全脸 / B 图隐藏 `cornea_.*,eye_.*,eye_rim_.*,ocellus_.*`；眼区 = 两图亮度差 > 4 的像素；周围头壳 = 眼区外扩 14px 环内的可见像素 | 角膜被压暗、被头壳埋掉、或被染成体色 |
+| 关掉角膜后眼区 p99 ≤ 原值 × 0.90 | C 图只隐藏 `cornea_.*`，仍用 A/B 求出的眼区掩码 | 亮度其实来自眼珠/眼缘，角膜只是"顺带" |
+| 三款 `cornea_l` 走角膜规则且与 eye 参数不同 | 页面内 `import('/js/cricket.js')` 直接调 `ruleFor`（**已 export**，测试不另抄映射） | 角膜材质条目被删或被误接到 eye → 静默 fallback 成 body |
+| 页面无 JS 错误 / 无外部资源请求 | 与 material-check 同一套钩子 | 零外部资源约定被破坏 |
+
+三款实测（face 特写 zoom 0.30、target=head，见 `cricket.js` 里 shade 1.40 的取法）：
+
+| 品种 | 眼区像素 | 眼区 p99 | 周围头壳 p99 | 高出一档 | 关掉角膜后 |
+|---|---|---|---|---|---|
+| tiger | 10095 | 129 | 34 | +279% | 29% |
+| assassin | 5366 | 178 | 90 | +98% | 50% |
+| ironfrost | 13432 | 194 | 130 | +49% | 67% |
+
+（"高出一档"= `眼区 p99 / 周围头壳 p99 − 1`，验收线是 +20%。ironfrost 的头壳
+自己就有一大片高光（p99 130），基准被抬高，所以它的提升最小 —— 这也是为什么
+shade 取 1.40 而不是 1.00：1.00 时三款分别是 +151% / +54% / +13%，ironfrost 会掉线。）
+
+**变异验证**（两条都实做过）：把 `MATERIAL_RULES.cornea` 改成与 `eye` 完全一致
+（`isCornea:false, shade 1.00, rough 0.10, metal 0.55`）→ 9 条 FAIL（三款"只高
+13%、81%、73%"+"关掉角膜后仍有 90%、123%、138%"）；把 cornea 规则整条删掉（退回
+body）→ 7 条 FAIL。还原后 14 项全过。
 
 冒烟里的两条**几何断言**同样是为了拦静默退化，并且都做过反向验证
 （故意改坏 → 用例失败 → 恢复 → 通过）：

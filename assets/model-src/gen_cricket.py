@@ -114,6 +114,11 @@ MAT = {
  "spine":  ("(0.30,0.28,0.26)", "0.80", "0.02"),
  "tooth":  ("(0.16,0.14,0.12)", "0.30", "0.34"),
  "cerci":  ("(0.36,0.34,0.32)", "0.76", "0.03"),
+ # T8 角膜（cornea）：复眼外的那层透明壳。渲染里它承担"眼睛是玻璃体"这个读法，
+ # 所以基色要比 eye 亮（近黑珠上一圈亮壳才分得清珠与壳），粗糙度压到最低，
+ # 让方向光在壳上留一个锐利的小高光点 —— 无 envMap 时这是唯一能让眼睛"睁开"
+ # 的信号。metallic 给中档：太高会抽干 diffuse 变黑（T7 已经踩过）。
+ "cornea": ("(0.72,0.70,0.66)", "0.08", "0.18"),
 }
 def matop(name):
     c,r,m = MAT[name]
@@ -373,6 +378,29 @@ def eye_rim(side):
     return tube_of(pts + [pts[0]], _rim_t, 6) + " | smooth(50)" + matop("rim")
 eye_rim_l = eye_rim(1)
 eye_rim_r = eye_rim(-1)
+
+# 角膜（cornea）：贴在复眼前上方的一层薄壳。
+# 为什么需要它：eye 基色 near-black、无 envMap，ACES 曝光 0.66 下复眼在游戏
+# 里是一颗纯黑洞（实拍 face 视角 q99 只有 68，整块看不出"眼睛"）。让眼睛
+# 睁开最便宜的办法不是提亮眼珠（会变成灰球），而是给它一层壳：
+#   - 壳比眼珠亮两档、粗糙度 0.08 → 方向光在壳面上留一个锐利高光点；
+#   - 壳半径 = 眼珠 1.02 倍、只盖朝外的前半（球心沿外法线推 0.10r）→ 与眼珠
+#     极近但不吞掉眼珠，边缘处形成一圈亮-暗-亮的层次；
+#   - 壳用 sphere 而非半壳：sculta 没有布尔/z 切，整颗小球更保险，埋进头壳
+#     的那一半也看不到。
+# 位置与眼珠同心、沿 +y（体侧外法线）偏 0.12r，朝外的那半颗就会露出。
+def cornea(side):
+    """复眼外的角膜壳：眼珠同心的略大薄球，朝体外侧偏一点。
+
+    用 sphere 而不是半球壳：sculta 没有布尔切/z 裁，整球靠着头壳把内半边
+    遮掉更可靠（布尔与 z 裁剪在 0.4.x 都不稳）。球心沿体侧法线推 0.12r，
+    露出的外半边正好包住眼珠朝外那面。
+    """
+    cr = 1.06 * _eye_r
+    cy = _eye_y + 0.12 * _eye_r * side
+    return sphere((_eye_x, cy, _eye_z), cr, 18, (1.0, 1.0, 1.02), mat="cornea")
+cornea_l = cornea(1)
+cornea_r = cornea(-1)
 
 # 单眼（ocellus）：三颗小球按三角形排布——一对在额面两侧（触角基部之间
 # 偏下），一颗在额中线上方。用 head_top 贴着头壳表面，只探出 1/3 球面。
@@ -911,6 +939,8 @@ _VCOLOR_ROLE = [
     ("ocellus", "eye"), ("ocellus_l", "eye"), ("ocellus_r", "eye"),
     ("eye_l", "eye"), ("eye_r", "eye"),
     ("eye_rim_l", "rim"), ("eye_rim_r", "rim"),
+    # T8 角膜：与眼缘同属"亮环"语义（ao 0.09，要亮）
+    ("cornea_l", "rim"), ("cornea_r", "rim"),
     ("clypeus", "pronotum"), ("clypeus_ant", "pronotum"),
 ] + [(n, "cerci") for n in [f"cer_{s}_{i}" for s in "lr" for i in range(4)]] + [
     ("mand_l_tooth", "tooth"), ("mand_r_tooth", "tooth"),
@@ -961,6 +991,8 @@ add("eye_l", eye_l)
 add("eye_r", eye_r)
 add("eye_rim_l", eye_rim_l)
 add("eye_rim_r", eye_rim_r)
+add("cornea_l", cornea_l)
+add("cornea_r", cornea_r)
 add("ocellus", ocellus)
 add("ocellus_l", ocellus_l)
 add("ocellus_r", ocellus_r)

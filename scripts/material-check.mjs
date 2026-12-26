@@ -35,6 +35,8 @@ const FAMILY_PARTS = {
   eye: ['eye_l', 'ocellus'],
   rim: ['eye_rim_l', 'eye_rim_r'],
   tooth: ['mand_l_tooth', 'mand_r_tooth'],
+  // T8 角膜：role 也是 eye，但走独立规则（更亮/更光滑 + 开顶点色）
+  cornea: ['cornea_l', 'cornea_r'],
 };
 
 const results = [];
@@ -158,13 +160,17 @@ for (const v of VARIANTS) {
   const d = perVariant[v];
   const withColor = Object.entries(d.family).filter(([, m]) => m.vertexColors);
   const attrOn = Object.entries(d.family).filter(([, m]) => m.vertexColors && m.hasColorAttr);
+  // 复眼（eye 族）故意关掉顶点色（近黑，渐变会让它在暗处彻底消失）；
+  // 角膜（cornea 族）虽然 role 也是 eye，却**必须**开 —— 它是玻璃壳，需要
+  // 渐变撑起球面体积。所以"该关的"与"该开的"都按**族**列，不按 role。
   const eyeOff = Object.entries(d.family).filter(([fam, m]) => !m.vertexColors && fam === 'eye');
-  // 复眼故意关掉顶点色（近黑），所以"开启的族"应当 = 全部族 - eye
+  const corneaOn = Object.entries(d.family).filter(([fam, m]) => m.vertexColors && m.hasColorAttr && fam === 'cornea');
+  // 开启的族 = 全部族 - eye（cornea 计入开启侧）
   const expected = Object.keys(d.family).length - 1;
   record(
     `${v}：COLOR_0 生效（vertexColors + 几何属性）`,
-    withColor.length === expected && attrOn.length === expected && eyeOff.length === 1,
-    `开启 ${withColor.length}/${expected} 个族，带 color 属性 ${attrOn.length} 个，eye 关闭 ${eyeOff.length} 个`
+    withColor.length === expected && attrOn.length === expected && eyeOff.length === 1 && corneaOn.length === 1,
+    `开启 ${withColor.length}/${expected} 个族，带 color 属性 ${attrOn.length} 个；eye 关闭 ${eyeOff.length} 个，cornea 开启 ${corneaOn.length} 个`
   );
 }
 
@@ -173,7 +179,7 @@ for (const v of VARIANTS) {
 // body/wing/eye 三种），腿会拿到 body 的 rough，三款腿仍"有差异"（因为
 // assassin 的 body 覆盖和 tiger 不同），但差异是错的。T7 第一版就是这么漏的，
 // 变异验证跑出"19 项全过"。所以这里逐族比对期望值，错一位就 FAIL。
-const RADIUS_FAMILIES = ['body', 'wing', 'leg', 'pron', 'head', 'spine', 'antenna', 'cerci', 'rim', 'tooth'];
+const RADIUS_FAMILIES = ['body', 'wing', 'leg', 'pron', 'head', 'spine', 'antenna', 'cerci', 'rim', 'tooth', 'cornea'];
 for (const fam of RADIUS_FAMILIES) {
   const bad = [];
   const got = [];

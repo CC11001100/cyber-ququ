@@ -390,6 +390,11 @@ const materialCheck = await page.evaluate(() => {
     legRef: ['femur_fore_l_a'],
     tspur: ['tspur_fore_l_0', 'tspur_hind_r_1'],
     claw: ['claw_fore_l_0', 'claw_hind_r_1'],
+    // T8 新增：角膜壳（cornea_l/cornea_r）必须走角膜规则（palette.highlight 基色），
+    // 漏写 `^cornea_(l|r)$` 分支就会静默 fallback 成 body —— 壳被染成体色、
+    // 和头壳一个亮度，脸又变回"没有眼睛"。所以这里同时采样 eye（近黑）作对照。
+    cornea: ['cornea_l', 'cornea_r'],
+    eye: ['eye_l'],
   };
   const out = {};
   for (const [k, names] of Object.entries(groups)) {
@@ -427,6 +432,19 @@ record(
   '距刺/跗爪走 leg 材质（与股节同色）',
   legRefLum !== null && legSame.every((x) => x.n > 0 && x.delta < 0.03),
   legSame.map((x) => `${x.k}=${x.n}个 偏差${(x.delta * 100).toFixed(1)}%`).join(' ') + '（阈值3%）'
+);
+
+// 角膜壳：左右两颗必须同色（同一规则），且**显著亮于眼珠**——它存在的意义
+// 就是当"亮环/高光"，若被静默成 body 或错接到 eye 规则，这条会直接红。
+const eyeLum = lumOf('eye');
+const corneaVals = (materialCheck.cornea || []).map((x) => x.v).filter((v) => v !== null);
+const corneaMaxDelta = corneaVals.length > 1
+  ? Math.max(...corneaVals.map((v) => Math.abs(v - corneaVals[0]) / (corneaVals[0] || 1)))
+  : 1;
+record(
+  '角膜壳走 cornea 材质（左右同色、显著亮于眼珠）',
+  corneaVals.length === 2 && corneaMaxDelta < 1e-6 && eyeLum !== null && corneaVals[0] > eyeLum * 3,
+  `cornea 亮度 ${corneaVals.map((v) => v.toFixed(3)).join('/')}（左右偏差 ${(corneaMaxDelta * 100).toFixed(2)}%），eye=${eyeLum === null ? 'null' : eyeLum.toFixed(3)}，倍数 ${eyeLum ? (corneaVals[0] / eyeLum).toFixed(1) : 'n/a'}（要求 >3）`
 );
 
 await browser.close();
