@@ -82,11 +82,29 @@ const all = fs
   .filter((f) => /^cricket_[a-z0-9_-]+\.glb$/.test(f))
   .map((f) => f.replace(/^cricket_|\.glb$/g, ''))
   .sort();
-const species = only.length ? all.filter((s) => only.includes(s)) : all;
 
-if (species.length === 0) {
-  console.error(`没有匹配的模型（可选：${all.join(', ')}）`);
-  process.exit(2);
+// 参数可以是品种名，也可以是任意 .glb 路径。后者的用途只有一个：变异测试
+// （把 head 推远 / 部件缩成一点，再拿同一个检查器跑，确认它真的会报错）。
+// 少了这条路，变异验证就只能靠肉眼，等于没验「检查器有效」。
+const targets = [];
+for (const a of only) {
+  if (a.endsWith('.glb') || a.endsWith('.GLB')) {
+    const p = path.isAbsolute(a) ? a : path.resolve(ROOT, a);
+    if (!fs.existsSync(p)) {
+      console.error(`模型文件不存在：${a}`);
+      process.exit(2);
+    }
+    targets.push({ label: path.basename(p, '.glb'), file: p });
+  } else {
+    if (!all.includes(a)) {
+      console.error(`没有匹配的模型（可选：${all.join(', ')}）`);
+      process.exit(2);
+    }
+    targets.push({ label: a, file: path.join(MODELS_DIR, `cricket_${a}.glb`) });
+  }
+}
+if (targets.length === 0) {
+  for (const s of all) targets.push({ label: s, file: path.join(MODELS_DIR, `cricket_${s}.glb`) });
 }
 
 function parseGlb(buf) {
@@ -153,8 +171,7 @@ const insideShrunk = (b, p, k) =>
   p[2] < b.max[2] - (b.max[2] - b.min[2]) * k;
 
 let anyFail = false;
-for (const sp of species) {
-  const file = path.join(MODELS_DIR, `cricket_${sp}.glb`);
+for (const { label: sp, file } of targets) {
   const buf = fs.readFileSync(file);
   const { gltf, bin } = parseGlb(buf);
   const names = [...gltfNodeNames(buf)].filter(Boolean);
@@ -252,7 +269,7 @@ for (const sp of species) {
   for (const r of report) console.log(`  ${r}`);
 }
 
-console.log(anyFail ? '\n模型几何检查有失败项。' : `\n模型几何检查通过（${species.length} 款）。`);
+console.log(anyFail ? '\n模型几何检查有失败项。' : `\n模型几何检查通过（${targets.length} 款）。`);
 // 注意：默认（无 --strict）也返回非 0，因为验收标准要求"失败会退出码非 0"；
 // --strict 只是显式声明意图，二者行为一致，保留该参数是为了将来放宽输出。
 process.exit(anyFail ? 1 : 0);

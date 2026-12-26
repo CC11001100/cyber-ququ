@@ -3,35 +3,40 @@
 3D 蛐蛐罐 + 可编程对局的斗蛐蛐游戏。两只蛐蛐在青玉、琥珀、灰砂的罐底搏斗，
 **人类可以用键盘接管下场，也可以完全交给外部 agent 通过 HTTP / WebSocket API 操控**。
 
-- **3D 场景**：Three.js 实时渲染。两个品种各自有**独立几何**的蛐蛐模型，由
+- **3D 场景**：Three.js 实时渲染。三个品种各自有**独立几何**的蛐蛐模型，由
   [sculta](https://github.com/wrong-nebula/sculta) 参数脚本生成
-  （`assets/model-src/gen_cricket.py tiger|assassin` →
-  `assets/models/cricket_<variant>.glb`）：**每个 64 个部件、10.9k 三角面**，包含分段腹部（loft 椭球
+  （`assets/model-src/gen_cricket.py tiger|assassin|ironfrost` →
+  `assets/models/cricket_<variant>.glb`）：**每个 151 个部件、约 11.4k 三角面**，包含分段腹部（loft 椭球
   截面 + 腹节棱线）、前胸背板、复眼/单眼、唇基与上颚、口须、触角（贝塞尔路径扫掠）、
   两片贴合腹部的翅盖（叶片截面，可绕翅根开合）、三对分节足（基节→股节→膝球→胫节→
-  踝→跗节，后足带距刺）与尾部双尾须。罐壁、砂地、土丘与表面纹理全部由代码/Canvas
+  踝→跗节，后足带距刺与跗爪）与尾部双尾须。罐壁、砂地、土丘与表面纹理全部由代码/Canvas
   生成，**零外部请求、零外部资源**。
 
   想改模型：编辑 `assets/model-src/gen_cricket.py` 里的截面/关节参数，或调整文件头的
-  `VARIANTS` 表（躯干宽高、腿粗细与外展、头型、触角长、后腿肌腹、距刺），然后：
+  `VARIANTS` 表（躯干宽高、腿粗细与外展、头型、触角长、翅盖跨度、后腿肌腹、距刺），然后：
 
   ```bash
   cd assets/model-src
-  python3 gen_cricket.py tiger     # -> cricket_tiger.sculta
-  python3 gen_cricket.py assassin  # -> cricket_assassin.sculta
-  npx -y sculta-3d eval --strict --scene --out ../models/cricket_tiger.glb cricket_tiger.sculta
-  npx -y sculta-3d eval --strict --scene --out ../models/cricket_assassin.glb cricket_assassin.sculta
+  for v in tiger assassin ironfrost; do python3 gen_cricket.py $v; done
+  for v in tiger assassin ironfrost; do
+    npx -y sculta-3d eval --strict --scene --out ../models/cricket_$v.glb cricket_$v.sculta
+  done
   ```
 
-  品种差异（不是缩放，是不同几何）：
+  品种差异（不是缩放，是不同几何；三款体长宽比 2.25 / 4.07 / 1.75，两两差异均 >15%）：
 
-  | 特征 | 赤砂将军（tiger） | 玄青刺客（assassin） |
-  |---|---|---|
-  | 躯干 | 宽 +16% / 高 +8%（敦实） | 宽 −14% / 高 −8%（扁瘦） |
-  | 腿 | 粗 +20%，外展收紧 | 细 −16%，外展更大（长腿） |
-  | 头 | 大而方（宽 +10%） | 小而窄（宽 −8%） |
-  | 触角 | 短（0.86×） | 长（1.26×） |
-  | 后腿股节 | 粗（1.28×，顶翻发力） | 细（0.88×） |
+  | 特征 | 赤砂将军（tiger） | 玄青刺客（assassin） | 铁甲霜虬（ironfrost） |
+  |---|---|---|---|
+  | 躯干宽（body_w） | 1.24× | 0.80× | **1.42×** |
+  | 躯干高（body_h） | 1.14× | 0.88× | **0.78×**（扁） |
+  | 体长（body_len） | 0.94× | 1.10× | 0.84× |
+  | 实测体长宽比 | 2.25 | 4.07 | 1.75 |
+  | 腿半径 / 外展 | 1.26× / 0.90× | 0.78× / 1.16× | 1.34× / 0.80× |
+  | 头 宽/高/长 | 1.14 / 1.10 / 0.94 | 0.88 / 0.92 / 1.08 | 1.22 / 0.86 / 0.88 |
+  | 触角长 | 0.86× | 1.26× | 0.72× |
+  | 翅盖跨度 | 1.03× | 0.95× | 1.10× |
+  | 后腿股节 | 1.28×（顶翻发力） | 0.88× | 1.06× |
+  | 定位 | 重甲 · 顶翻型 | 突袭 · 快攻型 | 重甲 · 守桩型 |
 - **确定性仿真**：固定 120Hz 步长、mulberry32 随机源，同一 seed 可逐帧复现。
 - **完整 API**：观测 / 移动 / 出招 / 接管 / 重置 / 事件流，另附 WebSocket 30Hz 状态推送。
 - **内置 AI**：三档难度，与玩家使用完全相同的意图接口；实测难度矩阵严格有序。
@@ -261,31 +266,111 @@ src/            共享内核（服务端与测试使用，纯逻辑）
 server/index.mjs  HTTP + WebSocket 服务、静态资源
 public/           前端（Three.js 页面、HUD、特效、音效）
 assets/model-src/ 蛐蛐模型生成器（Python → Sculta-Pipe）
-assets/models/    sculta 编译出的两个品种 GLB（cricket_tiger / cricket_assassin）
-scripts/smoke.mjs 端到端 API 冒烟（17 项）
-scripts/balance.mjs 难度矩阵与先手偏差回归
+assets/models/    sculta 编译出的三个品种 GLB（cricket_tiger / cricket_assassin / cricket_ironfrost）
+scripts/smoke.mjs 端到端 API 冒烟（23 项）
+scripts/balance.mjs 难度矩阵与三品种两两胜率回归
+scripts/check-mirror.mjs 左右镜像对称几何断言（三款共 54 对）
+scripts/check-abdomen.mjs 腹部体节棱线 + 距刺/跗爪几何断言
+scripts/model-check.mjs  部件间几何体检（脱离/重叠/退化/整体尺度）
+scripts/animation-check.mjs 动画/材质自检（16 项，含「改名后静默失去材质」检测）
+scripts/inspect-model.mjs + model-inspector.html  逐视角模型截图（/__insp）
 scripts/render.js  Playwright 截图自检
 ```
 
 ## 验证
 
 ```bash
-npm test                # 冒烟（21 项）+ 平衡性回归
-node scripts/render.js /tmp        # 需要先 npm start；截图并检查页面错误
-npm run anim                       # 动画/镜头自检（14 项）：腿在动、三角步态反相、技能姿态、镜头可读性
+npm test                # 冒烟（23 项）+ 平衡性回归 + 镜像/腹节/几何体检，任一失败退出码非 0
+npm start               # 另开终端
+node scripts/render.js /tmp        # 截图自检：页面无错误、蛐蛐在安全区
+npm run anim                       # 动画/材质自检（16 项）：腿在动、三角步态反相、技能姿态、材质命中
+npm run check:snapshot             # 截图回归（需服务端）：与基线逐像素比对，改材质会被抓
+npm run check:snapshot:update      # 确认画面变化符合预期后重建基线（基线入 git）
+node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8 视角模型截图
 ```
 
-`npm run anim` 专门拦「静默失效」——部件改名后动画找不到目标、或某姿态值恒为 0
-这类不报错但画面是死的问题（曾经真的发生过：六条腿整整几轮都没动过）。
+注意 `npm test` 不需要服务端（它用 in-process app），而 `render.js` / `check:snapshot`
+需要 `npm start` 先跑起来，所以没串进 `npm test`——改模型或改 `cricket.js` 材质之后要单独跑一次。
+
+`npm test` 由五个脚本串联而成，分开也能单独跑：
+
+| npm 脚本 | 脚本 | 查什么 |
+|---|---|---|
+| `npm run smoke` | `smoke.mjs` | HTTP/WS 端到端（23 项），含三款模型可路由、剪影两两可区分 |
+| `npm run balance` | `balance.mjs` | 三档难度矩阵严格有序 + 三品种两两镜像胜率 35%~65% |
+| `npm run check:mirror` | `check-mirror.mjs` | 左右同名部件镜像位置对称（三款 54 对，容差 0.001m） |
+| `npm run check:abdomen` | `check-abdomen.mjs` | 腹节棱线数量/等距/贴腹、距刺与跗爪贴住跗节 |
+| `npm run modelcheck` | `model-check.mjs --strict` | 部件间几何体检（见下） |
+| `npm run check:snapshot` | `snapshot-check.mjs` | 截图回归：真实材质渲染 vs 基线逐像素比对（需服务端） |
+
+品种列表在 `check-mirror.mjs` / `check-abdomen.mjs` / `smoke.mjs` 里都**从
+`assets/models` 目录自动发现**，不写死；新增品种无需改这些脚本，且不会被静默漏检
+（曾经写死两款，加了第三款后两套检查仍全绿、实际一款没查）。
+
+### `scripts/model-check.mjs`：部件间几何体检
+
+`sculta eval --strict` 只保证**每个部件自己**是水密 manifold，看不见部件之间的问题。
+模型改动多、最容易静默退化的正是部件之间：
+
+- **关节脱离**：本该相连的两段分开了（改了缩放/偏移后最常见）。按**拓扑契约**
+  `JOINT_PAIRS` 查：头↔颈膜、颈膜↔前胸、前胸↔躯干、头↔复眼/唇基，以及每条腿的
+  股节↔胫节、胫节↔跗节、跗节↔双爪/距刺，尾须根部用单独 4mm 容差。
+  只查契约对而不是"任意两个部件"——通用检测对触角尖/跗爪这种本就悬空的部位注定假阳性，
+  而实测又会漏（head 抬 9mm 后与 neck 已断开，但 head 与触角的长包围盒仍相交 → 报 0mm）。
+- **重叠**：本不该相交的部件相互穿插（翅盖埋进背板之类）。看**顶点云**而非包围盒——
+  腹节棱线是细 tube 扫过一段弧，轴对齐包围盒几乎覆盖整段弧，用盒判会成片假阳性。
+- **退化**：任一轴 < 0.05mm 的部件（某个乘法写错，部件缩成一点）。
+- **整体尺度**：整只虫子 X 跨越（含触角/尾须）需在 45~100mm。
+
+三个品种实测：tiger 151 部件 / 11388 三角面 / 65.2mm，assassin 151 / 11452 / 79.9mm，
+ironfrost 151 / 11452 / 59.8mm；最紧关节间隙 0.85~3.15mm，最严重重叠 6.3%，退化 0。
+
+**变异验证**（证明它真会报错，而不是永远绿）：把 `gen_cricket.py` 里 head 站表的 X
+全部 `+5.0`，重新生成 tiger，再用同一检查器跑：
+
+```bash
+node scripts/model-check.mjs /tmp/mut_head_x5.glb   # 参数可直接给 .glb 路径
+# → [mut_head_x5] FAIL  最紧关节间隙 3.97mm（head↔neck，阈值 1mm）
+# → ✗ 关节断开 3.97mm：head ↔ neck（阈值 1mm）   退出码 1
+```
+
+### `scripts/snapshot-check.mjs`：截图回归（材质/观感）
+
+几何体检只查尺寸、位置、连通，**查不出材质和观感**——把翅盖染成体色、把头壳调暗、
+把眼缘高光去掉，几何全绿、数值全绿，但画面已经不对。这个脚本补上这一层：
+
+- 走 `/__insp?realmat=1`，用**游戏真正在用的**材质（`cricket.js` 的
+  `loadCricketTemplate` + `buildRig`，含 palette 着色、凹凸贴图、描边壳），
+  palette 从 `/api/v1/meta` 现取，不在检视页另抄一份。
+- 每款取 4 个视角（iso / side / top / vent），与 `assets/models/.snapshots/.base/`
+  里的基线逐像素比对，差异超 0.2% 即 FAIL。
+- headless Chromium + SwiftShader 是纯软件光栅化，同输入渲染结果**逐字节一致**
+  （实测 md5 相同、差异 0.000%），所以基线可以是精确比对而不是模糊匹配。
+- 改模型/改材质属预期变化，跑 `npm run check:snapshot:update` 重建基线，把
+  「画面变了」变成一个需要人点头的动作，而不是悄悄发生。
+
+**变异验证**：只把 `cricket.js` 里 `head` 一条规则由 `shade 0.94 / rough 0.62`
+改成 `0.20 / 0.20`（其余不动，几何一字未改），三款全部 FAIL：
+
+```
+[tiger] FAIL       iso 1.251%  side 0.663%  top 1.121%  vent 0.449%
+[ironfrost] FAIL   iso 1.253%  side 0.440%  top 1.113%  vent 0.570%
+[assassin] FAIL    iso 0.634%  side 0.466%  top 0.815%  vent 0.334%   （阈值 0.20%）
+```
+改回原值后重建基线，复跑三款 4 视角全部 0.000%。
 
 冒烟里的两条**几何断言**同样是为了拦静默退化，并且都做过反向验证
 （故意改坏 → 用例失败 → 恢复 → 通过）：
 
 - 模型比例合理：体长宽比 2.2~5.0、头宽/胸宽 0.45~0.9、头长/体长 0.12~0.4，
   且头必须与前胸/颈部衔接
-- 两颗模型剪影可区分：体长宽比差异 >15%（防止有人把两个变体改成同一个模型）
+- 三款剪影两两可区分：体长宽比差异 >15%（防止有人把多个变体改成同一个模型）
 
-实测数据（20 局/格，固定种子 1..20）：
+`npm run anim` 专门拦「静默失效」——部件改名后动画找不到目标、或某姿态值恒为 0
+这类不报错但画面是死的问题（曾经真的发生过：六条腿整整几轮都没动过）。它还会检查
+**材质规则命中**：部件名没被材质正则覆盖时会静默回退成默认体色（不留神看不出来）。
+
+实测数据（20 局/格，固定种子 1..20，三档难度矩阵）：
 
 |  | easy | normal | hard |
 |---|---|---|---|
@@ -293,7 +378,8 @@ npm run anim                       # 动画/镜头自检（14 项）：腿在动
 | **normal** | 100% | 60% | 0% |
 | **hard** | 100% | 100% | 50% |
 
-表中是「行方对列方」的胜率。品种胜率在 60 局镜像交换测试中为 48%–52%。
+表中是「行方对列方」的胜率。三品种两两镜像交换（normal 难度）实测 tiger↔assassin 53%、
+tiger↔ironfrost 50%、assassin↔ironfrost 55%，均在 35%~65%。
 
 ## 已知边界
 

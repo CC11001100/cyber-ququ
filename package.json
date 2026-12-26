@@ -13,7 +13,9 @@
     "check:mirror": "node scripts/check-mirror.mjs",
     "check:abdomen": "node scripts/check-abdomen.mjs",
     "modelcheck": "node scripts/model-check.mjs --strict",
-    "test": "node scripts/smoke.mjs && node scripts/balance.mjs && node scripts/check-mirror.mjs && node scripts/check-abdomen.mjs && node scripts/model-check.mjs --strict"
+    "test": "node scripts/smoke.mjs && node scripts/balance.mjs && node scripts/check-mirror.mjs && node scripts/check-abdomen.mjs && node scripts/model-check.mjs --strict",
+    "check:snapshot": "node scripts/snapshot-check.mjs",
+    "check:snapshot:update": "node scripts/snapshot-check.mjs --update"
   },
   "dependencies": {
     "three": "0.170.0",

@@ -17,11 +17,42 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color('#15110d');
 const loader = new GLTFLoader();
 const gltf = await loader.loadAsync(modelUrl);
-const root = gltf.scene;
+let root = gltf.scene;
+// realmat=1：用游戏里真正使用的那套材质与层级（cricket.js 的 loadCricketTemplate +
+// buildRig，含 palette 着色、凹凸贴图、眼缘高光）。默认的裸 GLB 只带 sculta 导出的
+// 基础材质，**看得见几何、看不见游戏观感** —— 所以截图回归（snapshot-check.mjs）
+// 必须走这个模式，否则改 cricket.js 里的材质规则它一点都不会变。
+const realMat = params.get('realmat') === '1';
+if (realMat) {
+  const { loadCricketTemplate, createCricketRig } = await import('/js/cricket.js');
+  const variant = params.get('variant') || deriveVariant(modelUrl);
+  // palette 从 /api/v1/meta 取，不在检视页里再抄一份 —— 抄一份的后果是
+  // 改了 fighters.mjs 的配色后截图回归还在比旧色，等于没验。
+  let palette = null;
+  try {
+    const meta = await (await fetch('/api/v1/meta')).json();
+    palette = meta?.fighters?.find((f) => f.id === variant)?.palette || null;
+  } catch {}
+  palette = palette || { body: '#54270f', accent: '#9a3d1c', highlight: '#d08b4a', wing: '#7d5128', eye: '#0a0806' };
+  const tpl = await loadCricketTemplate(variant);
+  // targetLengthM 取模型自身长度，等价于 scale=1（检视页不需要游戏里的等比统一）
+  const rig = createCricketRig(tpl, palette, tpl.lengthM);
+  scene.remove(root);
+  root = rig.model; // 只取模型本体（含描边壳），不要 badge/接触阴影污染截图
+  root.position.set(0, 0, 0);
+  root.rotation.set(0, 0, 0);
+  root.scale.set(1, 1, 1);
+  root.updateMatrixWorld(true);
+  scene.add(root);
+}
+function deriveVariant(u) {
+  const m = /cricket_([a-z0-9_-]+)\.glb$/.exec(u || '');
+  return m ? m[1] : 'tiger';
+}
 const box = new THREE.Box3().setFromObject(root);
 const size = box.getSize(new THREE.Vector3());
 const center = box.getCenter(new THREE.Vector3());
-scene.add(root);
+if (!realMat) scene.add(root);
 // 地面
 const gy = new THREE.Mesh(new THREE.CircleGeometry(size.length()*1.4, 64), new THREE.MeshStandardMaterial({color:'#4a4034', roughness:1}));
 gy.rotation.x = -Math.PI/2; gy.position.y = box.min.y + 0.0002; gy.receiveShadow = true;
