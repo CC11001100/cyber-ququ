@@ -28,10 +28,14 @@ export const FIGHTER_VARIANTS = {
     archetype: '闪袭型',
     size: 0.93,
     palette: {
-      body: '#1b2a1e',
-      accent: '#33503a',
-      highlight: '#8aa06b',
-      wing: '#3b4a30',
+      // 玄青：深墨绿的"青"。原 #1b2a1e 线性亮度只有 0.020，在暗场 + ACES 曝光
+      // 0.66 下整只压成黑块（T7 截图实测 side/iso p50=18/255，只剩翅面一条高光）。
+      // 提到 #4a6b52（0.126），与 tiger 的 0.034、ironfrost 的 0.245 拉开成
+      // "暗/中/亮"三档明度，颜色和轮廓同时可辨。
+      body: '#4a6b52',
+      accent: '#6d9276',
+      highlight: '#b7d0b4',
+      wing: '#3a5442',
       eye: '#0a0806',
     },
     stats: { maxHp: 108, attack: 1.03, defense: 0.9, speed: 1.14, balanceResist: 1.0 },
@@ -53,11 +57,15 @@ export const FIGHTER_VARIANTS = {
     archetype: '守桩型',
     size: 1.16,
     palette: {
-      // 霜蓝灰 + 铁锈高光：三款里唯一偏冷的色系，暗场下与赤/青两色不混
-      body: '#3a4148',
-      accent: '#5e7580',
-      highlight: '#b9cdd6',
-      wing: '#46545c',
+      // 霜蓝灰 + 铁锈高光：三款里唯一偏冷的色系，暗场下与赤/青两色不混。
+      // body 从 #3a4148 两度提到 #7e8996：场景主光全是暖色（#ffebd2/#ff9450/#ffcf9a），
+      // 冷色物体在线性空间里几乎不被照亮 —— 旧值渲染出来是一团纯黑剪影
+      // （T7 截图回归实测铁甲 side p50 仅 31/255、p25=7，iso 完全看不出腿）。
+      // 冷色想"看得见"，基线明度必须抬到与暖色系同档，色相靠 accent/wing 保。
+      body: '#7e8996',
+      accent: '#a3b3c0',
+      highlight: '#e2edf4',
+      wing: '#8b98a4',
       eye: '#0a0806',
     },
     // 数值经平衡性回归迭代拟定：初版 defense 1.14 / balanceResist 1.24 /

@@ -37,6 +37,28 @@
   | 翅盖跨度 | 1.03× | 0.95× | 1.10× |
   | 后腿股节 | 1.28×（顶翻发力） | 0.88× | 1.06× |
   | 定位 | 重甲 · 顶翻型 | 突袭 · 快攻型 | 重甲 · 守桩型 |
+
+  三款的**材质**也按品种分档（不靠贴图：GLB 无 TEXCOORD_0，环境无 envMap）：
+
+  | 材质 | 赤砂将军（tiger） | 玄青刺客（assassin） | 铁甲霜虬（ironfrost） |
+  |---|---|---|---|
+  | 体色（palette body） | `#54270f`（线性亮度 0.034） | `#4a6b52`（0.126） | `#7e8996`（0.245） |
+  | 躯干 roughness | 0.56（半哑光） | 0.74（哑光） | 0.30（硬高光） |
+  | 腿 roughness | 0.70 | 0.84 | 0.42 |
+  | 翅盖 roughness / gloss | 0.38 / 0.60 | **0.22 / 1.00（哑光鞘翅）** | 0.28 / 0.90 |
+  | 眼缘 roughness | 0.30 | 0.20 | **0.16 / metal 0.30** |
+
+  品种差异只走 roughness 不走 metalness：场景只有方向光与点光、**没有 envMap**，
+  PBR 的 metalness 语义是"反射环境"，高 metal 只会把 diffuse 抽干 → 物件黑成剪影
+  （实测铁甲第一版 metal 0.16 侧视整只纯黑）。三款体色明度刻意拉成暗/中/亮三档
+  （两两比值 1.95 / 3.73 / 7.28），冷色品种在暖光（key `#ffebd2`）下才不会发黑。
+
+  另有一层**逐顶点色**（GLB 的 `COLOR_0`）：`gen_cricket.py` 给每个部件按语义角色
+  烘焙纵向渐变（腹部底暗、翅盖几乎不压、眼缘与齿尖最暗），前端 `tint()` 按族打开
+  `vertexColors` 直接乘在基色上。注意 sculta 的 `vcolor(ao=k)` **不是几何凹角 AO**，
+  而是沿部件自身局部 Y 轴的归一化渐变（受控实验确认），强度只给柔和塑形级
+  （ao 0.09~0.27，底部保留 55%~82%），否则整只被压暗一半。
+
 - **确定性仿真**：固定 120Hz 步长、mulberry32 随机源，同一 seed 可逐帧复现。
 - **完整 API**：观测 / 移动 / 出招 / 接管 / 重置 / 事件流，另附 WebSocket 30Hz 状态推送。
 - **内置 AI**：三档难度，与玩家使用完全相同的意图接口；实测难度矩阵严格有序。
@@ -272,6 +294,7 @@ scripts/balance.mjs 难度矩阵与三品种两两胜率回归
 scripts/check-mirror.mjs 左右镜像对称几何断言（三款共 54 对）
 scripts/check-abdomen.mjs 腹部体节棱线 + 距刺/跗爪几何断言
 scripts/model-check.mjs  部件间几何体检（脱离/重叠/退化/整体尺度）
+scripts/material-check.mjs 材质差异自检（26 项：品种手感参数、材质共享、COLOR_0 生效）
 scripts/animation-check.mjs 动画/材质自检（16 项，含「改名后静默失去材质」检测）
 scripts/inspect-model.mjs + model-inspector.html  逐视角模型截图（/__insp）
 scripts/render.js  Playwright 截图自检
@@ -280,19 +303,20 @@ scripts/render.js  Playwright 截图自检
 ## 验证
 
 ```bash
-npm test                # 冒烟（23 项）+ 平衡性回归 + 镜像/腹节/几何体检，任一失败退出码非 0
+npm test                # 冒烟（23 项）+ 平衡性回归 + 镜像/腹节/几何体检 + 材质差异，任一失败退出码非 0
 npm start               # 另开终端
 node scripts/render.js /tmp        # 截图自检：页面无错误、蛐蛐在安全区
 npm run anim                       # 动画/材质自检（16 项）：腿在动、三角步态反相、技能姿态、材质命中
+npm run check:material             # 材质差异自检（26 项，自己起临时服务，不需要 npm start）
 npm run check:snapshot             # 截图回归（需服务端）：与基线逐像素比对，改材质会被抓
 npm run check:snapshot:update      # 确认画面变化符合预期后重建基线（基线入 git）
 node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8 视角模型截图
 ```
 
-注意 `npm test` 不需要服务端（它用 in-process app），而 `render.js` / `check:snapshot`
+注意 `npm test` 不需要服务端（每个脚本自己起 in-process app），而 `render.js` / `check:snapshot`
 需要 `npm start` 先跑起来，所以没串进 `npm test`——改模型或改 `cricket.js` 材质之后要单独跑一次。
 
-`npm test` 由五个脚本串联而成，分开也能单独跑：
+`npm test` 由六个脚本串联而成，分开也能单独跑：
 
 | npm 脚本 | 脚本 | 查什么 |
 |---|---|---|
@@ -301,6 +325,7 @@ node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8
 | `npm run check:mirror` | `check-mirror.mjs` | 左右同名部件镜像位置对称（三款 54 对，容差 0.001m） |
 | `npm run check:abdomen` | `check-abdomen.mjs` | 腹节棱线数量/等距/贴腹、距刺与跗爪贴住跗节 |
 | `npm run modelcheck` | `model-check.mjs --strict` | 部件间几何体检（见下） |
+| `npm run check:material` | `material-check.mjs` | 三款材质族逐项比对设计表 + 材质共享 + COLOR_0 生效（见下） |
 | `npm run check:snapshot` | `snapshot-check.mjs` | 截图回归：真实材质渲染 vs 基线逐像素比对（需服务端） |
 
 品种列表在 `check-mirror.mjs` / `check-abdomen.mjs` / `smoke.mjs` 里都**从
@@ -333,6 +358,35 @@ node scripts/model-check.mjs /tmp/mut_head_x5.glb   # 参数可直接给 .glb �
 # → [mut_head_x5] FAIL  最紧关节间隙 3.97mm（head↔neck，阈值 1mm）
 # → ✗ 关节断开 3.97mm：head ↔ neck（阈值 1mm）   退出码 1
 ```
+
+### `scripts/material-check.mjs`：品种材质差异自检（26 项）
+
+截图回归能抓到"画面变了"，但抓不到"**三款是否真的各有差异**"——三款一起被压暗
+（或三款一起走同一档手感参数），截图回归反而可能因为基线同步更新而全绿。这个脚本
+走游戏真实材质路径（`loadCricketTemplate` + `createCricketRig`，palette 从
+`/api/v1/meta` 现取），逐条断言：
+
+| 断言 | 拦什么 |
+|---|---|
+| 三款各 11 个材质族全部命中 | `ruleFor` 的正则/别名漏了某族 → 静默 fallback 成体色 |
+| 同族部件共用一个材质实例（11 个实例 / 151 部件） | 共享键混进部件名/基材名/uuid → 参数相同的部件被拆成多个实例 |
+| 10 族开 `vertexColors` 且有 `color` 几何属性，eye 关 1 个 | `tint()` 没把 COLOR_0 接上（"GLB 里有 COLOR_0"其实白做） |
+| 10 个族的 rough/metal **逐项精确等于** `MATERIAL_RULES` 叠加 `VARIANT_RULES` | 品种覆盖查错键（曾按 `rule.role` 查，role 只有 3 种 → 腿/尾须差异被吃掉） |
+| leg / spine 的取值不等于 body 那档 | 上面那条的专门守卫（按 role 查时两者会全等于 body） |
+| 最高 metal ≤ 0.55 | 无 envMap 时高 metal 把 diffuse 抽干 → 黑成剪影 |
+| 三款体色线性亮度 ≥ 0.03，且两两比值 ≥ 1.5 | 冷色品种在暖光下渲染成黑块（实测刺客 #1b2a1e 亮度 0.020） |
+| 页面无 JS 错误 / 无外部 URL 请求 | 零外部资源约定（CDN 字体/脚本）被破坏 |
+
+设计表（`MATERIAL_RULES` / `VARIANT_RULES`）是 `export` 出去**直接被本脚本 import** 的，
+测试里不另抄一份——抄一份的后果是两边一起漂移还互相验证"通过"。
+
+**变异验证**（改一处 → 断言必须 FAIL → 还原 → PASS，三条都实做过）：
+1. 品种覆盖改回按 `rule.role` 查 → 8 条 FAIL（leg/pron/head/spine/antenna/cerci/rim/tooth
+   全部报"期望 0.70 实得 0.56"）
+2. `mat.vertexColors = false` → 3 条 FAIL（COLOR_0 生效 0/10 族）
+3. 共享键追加 `${base.name}` → 3 条 FAIL（13 个实例 / 11 个族，"被拆开"明细直接指出）
+   这条第一次没测出来：旧断言只看"实例总数 ≤ 族数+2"（13 恰好在上限内），
+   正是为了拦住它才把断言改成语义化的"同族共用一个实例"。
 
 ### `scripts/snapshot-check.mjs`：截图回归（材质/观感）
 

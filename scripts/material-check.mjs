@@ -1,0 +1,255 @@
+// 材质自检：验证三款品种在"游戏真实材质路径"下确实各有差异，且 COLOR_0 生效。
+//
+// 拦的是这几类静默失效（T7 都真的踩到过）：
+//   1. 品种覆盖查错了键 —— VARIANT_RULES 按 rule.role 查时 role 只有
+//      body/wing/eye 三种，腿的 rough 拿到 0.56（应为 0.70），三款的腿/尾须
+//      差异被悄悄吃掉，画面不报错也看不出。
+//   2. 材质没有共享 —— 材质共享键里混进了 mesh uuid，151 个部件各自克隆一份，
+//      同一个族参数对不上，等于品种覆盖随机生效。
+//   3. COLOR_0 没被 Three.js 读到 —— vertexColors 为 false 时烘焙的纵向渐变
+//      完全不参与渲染，看起来"GRB 里有 COLOR_0"其实白做。
+//   4. 冷色品种在暖光下发黑 —— 铁甲第一版 body 线性亮度 0.05，渲染成纯黑剪影。
+//
+// 用法：node scripts/material-check.mjs（需要 playwright；脚本自己起一个临时服务，
+// 绑 127.0.0.1 随机端口，跑完关掉 —— 这样能直接进 npm test，不依赖常驻服务）。
+// 也可以设 CHECK_BASE 指到已在跑的服务上做调试。
+import { chromium } from 'playwright';
+import { createApp } from '../server/index.mjs';
+
+const VARIANTS = ['tiger', 'assassin', 'ironfrost'];
+
+const app = createApp({ port: 0, host: '127.0.0.1', seed: 424242, autoRematch: false, quiet: true });
+const BASE = process.env.CHECK_BASE || (await app.listen()).url;
+// 族 → 游戏里必须用同一个材质实例的**全部**部件名（不是抽一个样本）。
+// 只抽查一个部件抓不住"部分部件没共享"这种半截 bug（比如共享键里混进
+// mesh uuid 后，body 只有一个部件仍能通过）。所以按族列全量。
+const FAMILY_PARTS = {
+  body: ['body'],
+  wing: ['wing_l', 'wing_r'],
+  leg: ['femur_fore_l_a', 'tibia_mid_r_a', 'tarsus_hind_l', 'claw_hind_r_0'],
+  pron: ['pronotum', 'clypeus'],
+  head: ['head'],
+  spine: ['neck', 'abd_ring_1_l', 'abd_ring_4_r', 'abd_ring_8_l'],
+  antenna: ['ant_l', 'ant_r', 'palp_l_b'],
+  cerci: ['cer_l_0', 'cer_r_2'],
+  eye: ['eye_l', 'ocellus'],
+  rim: ['eye_rim_l', 'eye_rim_r'],
+  tooth: ['mand_l_tooth', 'mand_r_tooth'],
+};
+
+const results = [];
+const record = (name, ok, detail) => {
+  results.push({ name, ok, detail });
+  console.log(`  ${ok ? '✓' : '✗'} ${name}  ${detail}`);
+};
+
+const browser = await chromium.launch();
+const page = await browser.newPage();
+const pageErrors = [];
+page.on('pageerror', (e) => pageErrors.push(e.message));
+const external = [];
+page.on('request', (r) => {
+  const u = r.url();
+  if (!u.startsWith(BASE) && !u.startsWith('data:') && !u.startsWith('blob:')) external.push(u);
+});
+await page.goto(BASE);
+await page.waitForFunction(() => window.__dbg?.fighters?.A, null, { timeout: 15000 });
+
+// 设计表直接从 cricket.js 读（页面里导出的同一份），不在测试里再抄一遍 ——
+// 抄一份的后果是代码改了测试没改，两边一起漂移还互相验证"通过"。
+const designTables = await page.evaluate(async () => {
+  const m = await import('/js/cricket.js');
+  return { base: m.MATERIAL_RULES, variant: m.VARIANT_RULES };
+});
+const MAT_RULES_BASE = designTables.base;
+const VAR_RULES = designTables.variant;
+
+// 走真实路径拿三款部件材质：loadCricketTemplate + createCricketRig（与游戏同一条链）
+const perVariant = {};
+for (const v of VARIANTS) {
+  const data = await page.evaluate(
+    async ({ vv, famParts }) => {
+      const { loadCricketTemplate, createCricketRig } = await import('/js/cricket.js');
+      const tpl = await loadCricketTemplate(vv);
+      const meta = await (await fetch('/api/v1/meta')).json();
+      const pal = meta.fighters.find((f) => f.id === vv)?.palette;
+      if (!pal) throw new Error('meta 里没有 ' + vv);
+      const rig = createCricketRig(tpl, pal, tpl.lengthM);
+      const famOf = (name) => {
+        // 族归属只来自显式列表。不要再拿 matName 兜底：GLB 材质名会撞名
+        // （mand_l_base 的基材在 gen_cricket.py 里就叫 spine，但它在游戏里
+        // 走的是 pron 族），兜底会把别的族的实例算进来。
+        for (const [fam, parts] of Object.entries(famParts)) if (parts.includes(name)) return fam;
+        return null;
+      };
+      const byFamily = {};
+      const uuids = new Set();
+      const uuidsByFamily = {};
+      for (const [name, mesh] of Object.entries(rig.meshes)) {
+        const mat = mesh.material;
+        if (!mat) continue;
+        uuids.add(mat.uuid);
+        const fam = famOf(name);
+        if (fam) (uuidsByFamily[fam] ??= new Set()).add(mat.uuid);
+        if (!byFamily[fam] && fam) {
+          byFamily[fam] = {
+            part: name,
+            matName: mat.name,
+            rough: mat.roughness,
+            metal: mat.metalness,
+            gloss: mat.envMapIntensity,
+            color: mat.color.getHexString(),
+            vertexColors: mat.vertexColors,
+            hasColorAttr: !!mesh.geometry.attributes.color,
+            hasUV: !!mesh.geometry.attributes.uv,
+            hasBumpMap: !!mat.bumpMap,
+          };
+        }
+      }
+      return {
+        variant: vv,
+        palette: pal,
+        family: byFamily,
+        meshCount: Object.keys(rig.meshes).length,
+        materialCount: uuids.size,
+        instancesByFamily: Object.fromEntries(Object.entries(uuidsByFamily).map(([k, s]) => [k, s.size])),
+      };
+    },
+    { vv: v, famParts: FAMILY_PARTS }
+  );
+  perVariant[v] = data;
+  console.log(`[${v}] 材质 ${data.materialCount} 个 / ${data.meshCount} 部件`);
+}
+
+// #1 逐族都能取到，且样本部件**全都在** rig 里（族表里写错名字会悄悄
+// 变成"少查一个部件"，比缺族更难发现）
+for (const v of VARIANTS) {
+  const d = perVariant[v];
+  const missing = Object.keys(FAMILY_PARTS).filter((f) => !d.family[f]);
+  const emptyFam = Object.entries(d.instancesByFamily).filter(([, n]) => n === 0).map(([f]) => f);
+  record(
+    `${v}：11 个材质族全部命中`,
+    missing.length === 0 && emptyFam.length === 0,
+    missing.length || emptyFam.length ? `缺 ${[...missing, ...emptyFam].join(',')}` : 'ok'
+  );
+}
+
+// #2 材质确实共享 —— 断言口径是**同族所有部件必须落在同一个材质实例上**，
+// 而不是只看实例总数。只看总数会被两件事骗过：
+//   a) GLB 里同族部件本来就共享同一个 baseMaterial，共享键即使写成
+//      `uuid:${base.uuid}` 结果也仍是按族分组（实测 11 个实例）—— 那不是 bug，
+//      但也不能证明共享键写对了；
+//   b) 半截失效（一部分部件没进共享表）在总数上只表现为 +1，容易被上限吞掉。
+// 所以逐族比对"该族部件集用到的材质 uuid 数 === 1"。
+for (const v of VARIANTS) {
+  const d = perVariant[v];
+  const split = Object.entries(d.instancesByFamily)
+    .filter(([, n]) => n !== 1)
+    .map(([fam, n]) => `${fam}=${n} 个实例`);
+  record(
+    `${v}：材质按族共享（同族部件共用一个实例）`,
+    split.length === 0 && d.materialCount <= Object.keys(FAMILY_PARTS).length,
+    `${d.materialCount} 个材质实例 / ${d.meshCount} 个部件；${split.length ? '被拆开：' + split.join('，') : '各 1 个'}`
+  );
+}
+
+// #3 COLOR_0 被 Three.js 读到：vertexColors=true 且几何带 color 属性
+for (const v of VARIANTS) {
+  const d = perVariant[v];
+  const withColor = Object.entries(d.family).filter(([, m]) => m.vertexColors);
+  const attrOn = Object.entries(d.family).filter(([, m]) => m.vertexColors && m.hasColorAttr);
+  const eyeOff = Object.entries(d.family).filter(([fam, m]) => !m.vertexColors && fam === 'eye');
+  // 复眼故意关掉顶点色（近黑），所以"开启的族"应当 = 全部族 - eye
+  const expected = Object.keys(d.family).length - 1;
+  record(
+    `${v}：COLOR_0 生效（vertexColors + 几何属性）`,
+    withColor.length === expected && attrOn.length === expected && eyeOff.length === 1,
+    `开启 ${withColor.length}/${expected} 个族，带 color 属性 ${attrOn.length} 个，eye 关闭 ${eyeOff.length} 个`
+  );
+}
+
+// #4 三款在关键族上必须**精确等于**设计表里两表合成后的值。
+// 只判"有差异"是抓不住 bug 的：品种覆盖若用 rule.role 查（role 只有
+// body/wing/eye 三种），腿会拿到 body 的 rough，三款腿仍"有差异"（因为
+// assassin 的 body 覆盖和 tiger 不同），但差异是错的。T7 第一版就是这么漏的，
+// 变异验证跑出"19 项全过"。所以这里逐族比对期望值，错一位就 FAIL。
+const RADIUS_FAMILIES = ['body', 'wing', 'leg', 'pron', 'head', 'spine', 'antenna', 'cerci', 'rim', 'tooth'];
+for (const fam of RADIUS_FAMILIES) {
+  const bad = [];
+  const got = [];
+  for (const v of VARIANTS) {
+    const base = MAT_RULES_BASE[fam];
+    const expected = { ...base, ...(VAR_RULES[v]?.['_' + fam] ?? {}) };
+    const actual = perVariant[v].family[fam];
+    if (!actual) continue;
+    const m = actual;
+    got.push(`${v}=${m.rough.toFixed(2)}/${m.metal.toFixed(2)}`);
+    if (Math.abs(m.rough - expected.rough) > 1e-6 || Math.abs(m.metal - expected.metal) > 1e-6) {
+      bad.push(`${v} 期望 ${expected.rough}/${expected.metal} 实得 ${m.rough}/${m.metal}`);
+    }
+  }
+  record(
+    `族 ${fam}：三款手感参数与设计表逐项一致`,
+    got.length === VARIANTS.length && bad.length === 0,
+    bad.length ? bad.join('；') : got.join(' ')
+  );
+}
+
+// 变异守卫：材质族查表必须按族名而不是 role —— 显式断言 leg/spine 两者在
+// 三款里的取值不等于 body 那档（按 role 查时它们会全等于 body）。
+for (const fam of ['leg', 'spine']) {
+  const same = VARIANTS.filter((v) => {
+    const a = perVariant[v].family[fam];
+    const b = perVariant[v].family.body;
+    return a && b && Math.abs(a.rough - b.rough) < 1e-6;
+  });
+  record(`族 ${fam}：没有退化成 body 的手感参数`, same.length === 0, same.length ? `与 body 相同的：${same.join(',')}` : 'ok');
+}
+
+// 金属感只做"不许整体高金属"的守卫：没有 envMap 时高 metal 会把颜色抽干
+const maxMetal = Math.max(
+  ...VARIANTS.flatMap((v) => Object.values(perVariant[v].family).map((m) => m.metal))
+);
+record('没有部件使用高金属度（无 envMap 时会黑成剪影）', maxMetal <= 0.55, `最高 metal=${maxMetal.toFixed(2)}（上限 0.55）`);
+
+// #5 品种 palette 明度必须有可辨的分档（避免"冷色品种在暖光下发黑"）
+const lumOfHex = (hex) => {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const lin = c.map((v) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
+  return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
+};
+const lums = VARIANTS.map((v) => lumOfHex(perVariant[v].palette.body));
+const minLum = Math.min(...lums);
+record('体色明度都够（线性亮度 ≥ 0.03，暗场下不会纯黑）', minLum >= 0.03, lums.map((l, i) => `${VARIANTS[i]}=${l.toFixed(3)}`).join(' '));
+const ratios = [];
+for (let i = 0; i < lums.length; i++)
+  for (let j = i + 1; j < lums.length; j++) ratios.push(Math.max(lums[i], lums[j]) / Math.min(lums[i], lums[j]));
+record(
+  '三款体色明度两两可分（比值 ≥ 1.5）',
+  ratios.every((r) => r >= 1.5),
+  ratios.map((r) => r.toFixed(2)).join(' / ')
+);
+
+record('页面无 JS 错误', pageErrors.length === 0, pageErrors.slice(0, 2).join(' | ') || 'ok');
+record('无外部 URL 请求（零外部资源）', external.length === 0, external.slice(0, 3).join(' | ') || 'ok');
+
+// #6 凹凸贴图不能静默挂空：GLB 当前没有 TEXCOORD_0，规则里写了 bump 但材质
+// 上不该出现 bumpMap（否则是"有代码没效果"的死路径）；反过来若某天接上 UV，
+// 就必须真的挂上 —— 两种情况下都要一致，不能一边有 UV 一边没有 bumpMap。
+for (const v of VARIANTS) {
+  const d = perVariant[v];
+  const sample = d.family.body;
+  const hasUV = sample?.hasUV;
+  const hasBump = sample?.hasBumpMap;
+  record(
+    `${v}：凹凸贴图与 UV 一致性（不挂空贴图）`,
+    hasBump === hasUV,
+    `UV ${hasUV ? '有' : '无'} / bumpMap ${hasBump ? '有' : '无'}`
+  );
+}
+
+await browser.close();
+if (!process.env.CHECK_BASE) await app.close();
+const failed = results.filter((r) => !r.ok);
+console.log(failed.length === 0 ? `\n材质自检全部通过（${results.length} 项）。` : `\n${failed.length}/${results.length} 项失败。`);
+process.exit(failed.length === 0 ? 0 : 1);

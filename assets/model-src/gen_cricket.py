@@ -837,10 +837,119 @@ body = body + ' | rot(0, 90, 0)'
 # ── 腹部节间棱线：三条细环模拟分节
 # 腹节凹陷已直接建进 body 的 loft 截面（见 body_st 的收缩站），不再额外贴环
 
+# ── 逐顶点色（COLOR_0）烘焙 ──
+#
+# 为什么需要它：GLB 每个部件只带一个 uniform 的 mat() 颜色，前端把 palette 染上去
+# 之后所有部件就变成同一片色，部件内部完全没有明暗。逐顶点色才能表达「背板平顶
+# 比体侧亮」「腹节下缘的缝比节面暗」这种层次。
+#
+# ⚠ 实测（2026-12-26，sculta-3d 0.4.7）——三条被验证过的语义：
+#
+#   1) vcolor(ao=k) 不是几何凹角 AO，而是**沿部件自身局部 Y 轴的归一化渐变**：
+#      顶点越低越暗、越高越亮。球/方盒/水平细管/竖直管/圆环用同一参数，分位数
+#      几乎相同（球 r=6 与 r=1 也一致），所以它只看包围盒高度，不看凹槽。
+#      实测曲线（球面顶点亮度分位）：
+#          ao=0.10 → p0 .86 / p50 .93     ao=0.20 → p0 .60 / p50 .82
+#          ao=0.30 → p0 .45 / p50 .73     ao=0.40 → p0 .32 / p50 .65
+#          ao=0.50 → p0 .21 / p50 .58     ao=0.60 → p0 .13 / p50 .51
+#      也就是说 ao 值 ≈「底部保留的亮度的补」，越大渐变越强、底越暗。
+#
+#   2) vcolor(color=(c,c,c)) 是**整体乘数，且 c 走 sRGB→linear**：
+#      color=(0.6,0.6,0.6) 输出 p100=0.32（即 linear(0.6)=0.3185），不是 0.6。
+#      因此想要"不压暗"必须写 (1,1,1)；想整体压暗到 0.5 要写 (0.73,0.73,0.73)。
+#      本文件全部用 (1,1,1)：部件间的明暗差异仍归前端 MATERIAL_RULES 的 shade，
+#      否则会与 shade 双重压暗，调起来两处打架。
+#
+#   3) ambient 单独使用时**完全无效**（只给 ao=0 时恒为 1.0）；sun/shadow/
+#      axis/low/high 实测都不改变输出。所以只给 ao，不给别的参数。
+#
+# 另一个实测事实：sculta 会把**左右镜像后几何完全相同**的部件合并成一个 mesh
+# （tiger 84 个 mesh 对应 151 个节点，其中 66 个 mesh 被两个节点共用）。合并后
+# COLOR_0 由两侧共享 —— 因为渐变是在部件局部坐标里算的，左右对称部件共享同一
+# 张渐变完全正确，不影响渲染。所以别拿"mesh 数带 COLOR_0 的比例"当覆盖率指标。
+#
+# 注意：vcolor 是烘焙指令，必须挂在部件表达式**末尾**（管道末端），不能放前面。
+#
+# 强度取舍（T7 实测后用截图回归校准过）：全量渐变（ao≥0.35，底部只剩 ~0.38）
+# 会把整只蛐蛐压暗一半 —— 因为 COLOR_0 是**线性空间乘在基色上**，而基色本身
+# 已经是偏暗的 palette 色。截图对比 tiger top 差异一度到 57%、铁甲侧面整只
+# 黑成剪影。所以这里只给"柔和塑形"级别的 ao（底部保留 55%~82%），让背亮腹暗
+# 读得出来，又不吞掉本来的色相与高光。
+_VCOLOR = {
+    # 大块平滑面：背亮腹暗要能看出来，但底不能黑
+    "body":     "vcolor(ao=0.19, color=(1.00,1.00,1.00))",
+    # 前胸背板是"鞍"，本身已经很亮，渐变再弱一档避免顶面一片死白
+    "pronotum": "vcolor(ao=0.16, color=(1.00,1.00,1.00))",
+    "head":     "vcolor(ao=0.17, color=(1.00,1.00,1.00))",
+    # 颈膜：细窄，需要更深的底才看得出"脖子"这一圈
+    "neck":     "vcolor(ao=0.24, color=(1.00,1.00,1.00))",
+    # 翅：最平最亮的一块，渐变最弱（强渐变会在翅面拉出假光带）
+    "wing":     "vcolor(ao=0.10, color=(1.00,1.00,1.00))",
+    # 腹节棱线：细管，圆周方向渐变本身就够
+    "abd_ring": "vcolor(ao=0.17, color=(1.00,1.00,1.00))",
+    # 细长附肢：膝部亮、远端暗 —— 这正是"腿从近端到远端渐暗"的正确观感
+    "antenna":  "vcolor(ao=0.24, color=(1.00,1.00,1.00))",
+    "cerci":    "vcolor(ao=0.24, color=(1.00,1.00,1.00))",
+    "leg":      "vcolor(ao=0.21, color=(1.00,1.00,1.00))",
+    # 口器硬片与齿：小件，渐变稍强，齿尖自然压成深色
+    "tooth":    "vcolor(ao=0.27, color=(1.00,1.00,1.00))",
+    # 眼缘环：要亮，才能在高光下勾出眼眶
+    "rim":      "vcolor(ao=0.09, color=(1.00,1.00,1.00))",
+    # 复眼：基色已经是 near-black，只保留一档弱渐变让球面不生硬
+    "eye":      "vcolor(ao=0.12, color=(1.00,1.00,1.00))",
+}
+# 部件名 → 语义名。gen 出来的名字是工程化的（ant_l / femur_fore_l_a / cer_l_0 …），
+# 与 _VCOLOR 的语义键不是一套词，必须显式映射；前缀猜测不可靠。
+_VCOLOR_ROLE = [
+    ("body", "body"),
+    ("pronotum", "pronotum"),
+    ("head", "head"),
+    ("neck", "neck"),
+    ("wing_l", "wing"), ("wing_r", "wing"),
+] + [(n, "abd_ring") for n in [f"abd_ring_{i}_{s}" for i in range(1, 10) for s in "lr"]] + [
+    ("ant_l", "antenna"), ("ant_r", "antenna"),
+    ("ocellus", "eye"), ("ocellus_l", "eye"), ("ocellus_r", "eye"),
+    ("eye_l", "eye"), ("eye_r", "eye"),
+    ("eye_rim_l", "rim"), ("eye_rim_r", "rim"),
+    ("clypeus", "pronotum"), ("clypeus_ant", "pronotum"),
+] + [(n, "cerci") for n in [f"cer_{s}_{i}" for s in "lr" for i in range(4)]] + [
+    ("mand_l_tooth", "tooth"), ("mand_r_tooth", "tooth"),
+    ("mand_l_base", "neck"), ("mand_r_base", "neck"),
+]
+_VCOLOR_ROLE = dict(_VCOLOR_ROLE)
+_ANT_BASE_SEGS = ("socket", "scape", "pedicel")
+for _s in _ANT_BASE_SEGS:
+    _VCOLOR_ROLE[f"antbase_l_{_s}"] = "antenna"
+    _VCOLOR_ROLE[f"antbase_r_{_s}"] = "antenna"
+for _seg in ("b", "c", "tip"):
+    for _tag in ("l", "r"):
+        _VCOLOR_ROLE[f"palp_{_tag}_{_seg}"] = "antenna"
+        _VCOLOR_ROLE[f"lab_{_tag}_{_seg}"] = "antenna"
+for _pos in ("fore", "mid", "hind"):
+    for _side in ("l", "r"):
+        for _suf in ("a", "b", "c", "d"):
+            _VCOLOR_ROLE[f"femur_{_pos}_{_side}_{_suf}"] = "leg"
+        for _suf in ("a", "b", "c", "d", "e"):
+            _VCOLOR_ROLE[f"tibia_{_pos}_{_side}_{_suf}"] = "leg"
+        _VCOLOR_ROLE[f"tarsus_{_pos}_{_side}"] = "leg"
+        for _suf in ("0", "1"):
+            _VCOLOR_ROLE[f"tspur_{_pos}_{_side}_{_suf}"] = "leg"
+            _VCOLOR_ROLE[f"claw_{_pos}_{_side}_{_suf}"] = "leg"
+    _VCOLOR_ROLE[f"spur_{_pos}_l"] = "leg"
+    _VCOLOR_ROLE[f"spur_{_pos}_r"] = "leg"
+
+def vcolor_for(name):
+    role = _VCOLOR_ROLE.get(name)
+    if role is None:
+        # 宁可整批生成失败，也不静默漏掉一个部件的色层 —— 漏掉的后果是那个部件
+        # 在前端变成纯色块，肉眼很难定位到是哪一块
+        raise SystemExit(f"vcolor: 部件 {name} 没有登记语义角色（见 _VCOLOR_ROLE）")
+    return " | " + _VCOLOR[role]
+
 parts = []
 # body 已在 X 轴；其余的 loft/sweep 都按世界坐标直接构建
 def add(name, expr):
-    parts.append((name, expr))
+    parts.append((name, expr + vcolor_for(name)))
 
 add("body", body)
 for _nm, _expr in abd_rings:

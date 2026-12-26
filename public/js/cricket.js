@@ -12,8 +12,11 @@ const MODELS = {
 const DEFAULT_VARIANT = 'tiger';
 
 // 同一模型被两个品种共用：所有着色都从 palette 派生，以便染色。
-// 数值是"相对基色"的明度倍数，避免 GLB 自带颜色与染色打架。
-const MATERIAL_RULES = {
+// shade 是"相对 body 明度"的**部件层级倍率**（1.00 = 与 body 同亮）。
+// 为什么不用 GLB 自带的 baseColor：GLB 基色是中性的 ~0.6 灰，直接乘会把所有
+// 品种压成同一片低饱和灰；而且它的明度与这里的 shade 表达的是同一件事，
+// 两处都乘就是双重压暗。所以 GLB 基色只当"记录"用，部件层级唯一来源是这张表。
+export const MATERIAL_RULES = {
   body:     { role: 'body',   shade: 1.00, rough: 0.60, metal: 0.10, bump: 'scale' },
   pron:     { role: 'body',   shade: 0.86, rough: 0.46, metal: 0.16, bump: 'scale', gloss: 0.5 },
   head:     { role: 'body',   shade: 0.94, rough: 0.62, metal: 0.10, bump: 'scale' },
@@ -26,24 +29,85 @@ const MATERIAL_RULES = {
   // 眼缘：复眼与头壳之间的交界圈。比体色略亮 + 低粗糙度，游戏尺度下这圈
   // 高光就是"眼睛有眼眶"的唯一线索（全暗色会被头壳的阴影吞掉）
   rim:      { role: 'body',   shade: 1.18, rough: 0.30, metal: 0.22, gloss: 0.75 },
+  // 口器硬片（上颚基节）：与齿尖同族但更亮一档，齿尖才显形
+  tooth:    { role: 'body',   shade: 0.45, rough: 0.34, metal: 0.30 },
 };
 
-function ruleFor(partName) {
+// ---- 品种专属覆盖：三款在游戏光源下必须能一眼区分 ----
+// 只覆盖"手感"参数（rough/metal/gloss），**不覆盖 shade**：
+// 部件层级是几何语义，三款应当一致；品种差异体现在表面反射上。
+//
+// ⚠ 场景里**没有环境贴图**（renderer.js 只有 4 盏方向光 + 半球光 + 聚光 +
+// 2 盏点缀点光）。PBR 的 metalness 表达的是"反射环境"，没有 envMap 时
+// 高 metal 只会把 diffuse 抽干 → 物件直接黑成剪影（T7 第一版铁甲霜虬
+// metal 0.16 就整只发黑，截图 top 差异 15% 就是这么来的）。
+// 所以**品种差异只能走 roughness**（roughness 决定高光锐利度，不依赖 envMap）：
+//   tiger      厚几丁质、蜡质微光：中等粗糙 + 微弱金属（0.03~0.08 够出丁点暖高光）
+//   assassin   光滑鞘翅 + 哑光体壳：翅面近似镜面，体壳完全不反光
+//   ironfrost  霜甲硬高光：全族低粗糙（锐利高光 = 甲面感），金属只给眼缘
+export const VARIANT_RULES = {
+  tiger: {
+    _body: { rough: 0.56 },
+    _wing: { rough: 0.38, gloss: 0.60 },
+    _leg:  { rough: 0.70 },
+  },
+  assassin: {
+    _body: { rough: 0.74 },
+    _wing: { rough: 0.22, gloss: 1.00, metal: 0.06 },
+    _leg:  { rough: 0.84 },
+    _eye:  { rough: 0.06, metal: 0.30 },
+    _pron: { rough: 0.34 },
+    _rim:  { rough: 0.20, gloss: 0.9 },
+  },
+  ironfrost: {
+    _body: { rough: 0.30 },
+    _wing: { rough: 0.28, gloss: 0.90 },
+    _leg:  { rough: 0.42 },
+    _head: { rough: 0.26 },
+    _pron: { rough: 0.24 },
+    _rim:  { rough: 0.16, metal: 0.30, gloss: 1.0 },
+    _spine: { rough: 0.46 },
+    // 细长附肢不跟着拉低粗糙度：触角/尾须只有几像素宽，低粗糙度只会变成
+    // 一条硬高光反白，反而看不出形状。这里比铁甲主体略软，保持细线可辨。
+    _antenna: { rough: 0.62 },
+    _cerci:   { rough: 0.60 },
+    _tooth:   { rough: 0.30, metal: 0.34 },
+  },
+};
+// 品种覆盖的查找键 = 材质族（body/wing/leg/eye/head/rim/spine/…）。
+// 品种表写成 _xxx 前缀形式，避免和部件名混淆；这里统一剥前缀。
+function variantRule(variant, family) {
+  const table = VARIANT_RULES[variant];
+  if (!table) return null;
+  return table['_' + family] ?? null;
+}
+
+function ruleFor(partName, variant) {
   const base = String(partName || '').replace(/_?(fore|mid|hind)(_l|_r)?$/, '').replace(/_l$|_r$/, '');
-  if (MATERIAL_RULES[partName]) return MATERIAL_RULES[partName];
+  // family = 这张表里的键名（body/wing/leg/spine/…）；品种覆盖按它查，
+  // 不能按 rule.role 查 —— role 只有 body/wing/eye 三种，腿和尾须都会被
+  // 当成 body；T7 第一版就是这么写的，实测 femur 的 rough 拿到 0.56（应为 0.70），
+  // 三款品种的腿/尾须/前胸差异全被静默吃掉。
+  const resolve = (rule, family) => {
+    if (!rule) return rule;
+    const ov = variantRule(variant, family);
+    return ov ? Object.assign({}, rule, ov) : rule;
+  };
+  if (MATERIAL_RULES[partName]) return resolve(MATERIAL_RULES[partName], partName);
   const n = String(partName || '');
   // tspur（胫节距刺）/ claw（跗爪）同样是足部附件，别漏在正则外 ——
   // 漏掉就会静默 fallback 成体色，animation-check 的材质断言会抓住。
-  if (/^(coxa|femur|knee|tibia|ankle|tarsus|spur|tspur|claw)_/.test(n)) return MATERIAL_RULES.leg;
-  if (/^abd_ring_/.test(n)) return MATERIAL_RULES.spine;
-  // 口器：上颚(基节/齿尖)、唇基(后片/前片)是硬化深色片
-  if (/^(mand_|clypeus)/.test(n)) return MATERIAL_RULES.pron;
+  if (/^(coxa|femur|knee|tibia|ankle|tarsus|spur|tspur|claw)_/.test(n)) return resolve(MATERIAL_RULES.leg, 'leg');
+  if (/^abd_ring_/.test(n)) return resolve(MATERIAL_RULES.spine, 'spine');
+  // 口器：上颚基节用深色硬片，齿尖单独更暗一档（否则咬合处会糊成一片）
+  if (/^mand_(l|r)_tooth$/.test(n)) return resolve(MATERIAL_RULES.tooth, 'tooth');
+  if (/^(mand_|clypeus)/.test(n)) return resolve(MATERIAL_RULES.pron, 'pron');
   // 下颚须 / 下唇须：触角式细长附肢
-  if (/^(palp_|lab_)/.test(n)) return MATERIAL_RULES.antenna;
+  if (/^(palp_|lab_)/.test(n)) return resolve(MATERIAL_RULES.antenna, 'antenna');
   // 眼缘环：复眼外的那圈暗色边
-  if (/^eye_rim_/.test(n)) return MATERIAL_RULES.rim;
+  if (/^eye_rim_/.test(n)) return resolve(MATERIAL_RULES.rim, 'rim');
   // 单眼：三颗小珠，与复眼同材质
-  if (/^ocellus/.test(n)) return MATERIAL_RULES.eye;
+  if (/^ocellus/.test(n)) return resolve(MATERIAL_RULES.eye, 'eye');
 
   // ---- 部件名与表键不一致的别名 ----
   // GLB 节点名来自 gen_cricket.py 的 add()，与材质表的键不是同一套词：
@@ -52,29 +116,35 @@ function ruleFor(partName) {
   // 这些名字原先全靠最后一行 fallback 成 body，于是前胸背板的 saddle 深色壳、
   // 颈膜的暗色、偏暗的触角与尾须全被染成默认体色 —— 轮廓层次被抹平。
   // 下面按生成器里 matop() 声明的材质对齐（sculta 的 mat 名只作记录，重染仍在这里）。
-  if (n === 'pronotum') return MATERIAL_RULES.pron;
-  if (n === 'neck') return MATERIAL_RULES.spine;
-  if (/^ant_(l|r)$/.test(n)) return MATERIAL_RULES.antenna;
-  if (/^antbase_(l|r)_(socket|scape|pedicel)$/.test(n)) return MATERIAL_RULES.antenna;
-  if (/^cer_(l|r)_\d+$/.test(n)) return MATERIAL_RULES.cerci;
+  if (n === 'pronotum') return resolve(MATERIAL_RULES.pron, 'pron');
+  if (n === 'neck') return resolve(MATERIAL_RULES.spine, 'spine');
+  if (/^ant_(l|r)$/.test(n)) return resolve(MATERIAL_RULES.antenna, 'antenna');
+  if (/^antbase_(l|r)_(socket|scape|pedicel)$/.test(n)) return resolve(MATERIAL_RULES.antenna, 'antenna');
+  if (/^cer_(l|r)_\d+$/.test(n)) return resolve(MATERIAL_RULES.cerci, 'cerci');
 
-  return MATERIAL_RULES[base] || MATERIAL_RULES.body;
+  return resolve(MATERIAL_RULES[base] || MATERIAL_RULES.body, base in MATERIAL_RULES ? base : 'body');
 }
 
-function tint(baseMat, rule, palette) {
+function tint(baseMat, rule, palette, hasUV = false) {
   const mat = baseMat.clone();
-  mat.vertexColors = false;
+  // 复眼与我方骨架色几乎纯黑，顶点色只会让它在暗处彻底消失；其余部件开顶点色
+  // 让 GLB 烘焙的纵向渐变（背亮腹暗）参与光照。
+  mat.vertexColors = rule.role !== 'eye';
   const pBody = new THREE.Color(palette.body);
   const pWing = new THREE.Color(palette.wing);
   const src = rule.role === 'wing' ? pWing.clone().lerp(pBody, 0.30)
     : rule.role === 'eye' ? new THREE.Color(palette.eye || '#0c0906')
     : pBody;
-  // GLB 是中性灰基底：目标色直接作为颜色，明度差异由 rule.shade 调节
   mat.color.copy(src).multiplyScalar(rule.shade ?? 1);
   mat.roughness = rule.rough ?? 0.6;
   mat.metalness = rule.metal ?? 0.1;
-  if (rule.bump) mat.bumpMap = surfaceMap(rule.bump);
-  if (rule.bump) mat.bumpScale = rule.bump === 'wing' ? 0.0007 : 0.0009;
+  // 凹凸贴图必须配 UV。当前 GLB 只有 COLOR_0/NORMAL/POSITION（gen_cricket.py
+  // 没有 unwrap），挂 bumpMap 会静默失效 —— 有代码没效果。所以按几何实际
+  // 有没有 TEXCOORD_0 决定：一旦以后接上 unwrap，这里自动生效，不用再改。
+  if (rule.bump && hasUV) {
+    mat.bumpMap = surfaceMap(rule.bump);
+    mat.bumpScale = rule.bump === 'wing' ? 0.0007 : 0.0009;
+  }
   mat.envMapIntensity = rule.gloss ?? 0.35;
   mat.side = THREE.DoubleSide;
   return mat;
@@ -195,11 +265,18 @@ function buildRig(template, palette, scale) {
   const meshes = {};
   for (const part of template.parts) {
     const base = part.baseMaterial;
-    const rule = ruleFor(part.name);
-    const key = `role:${rule.role}:${rule.shade}:${part.title || base.name || base.uuid}`;
+    const rule = ruleFor(part.name, template.variant);
+    // 共享键只由「材质参数」构成，不能混进部件名 / 基材名 / uuid。
+    // T7 实测：键里带 base.name 时，参数完全相同的两个部件（如 ant_l 与
+    // antbase_l_socket 都走 antenna 族、shade/rough/metal 一样）会因为 GLB
+    // 基材名不同各建一个实例 → 151 部件裂成 13 个实例而不是 11 个，
+    // "同族共用一个材质"这条契约在总数上看不出来（13 ≤ 上限），是靠
+    // scripts/material-check.mjs 逐族比对实例数才抓到的。
+    const hasUV = !!part.geometry.attributes.uv;
+    const key = `${rule.role}:${rule.shade}:${rule.rough}:${rule.metal}:${rule.bump || '-'}:${rule.gloss ?? '-'}:${hasUV ? 'uv' : 'nouv'}`;
     let mat = shared.get(key);
     if (!mat) {
-      mat = tint(base, rule, palette);
+      mat = tint(base, rule, palette, hasUV);
       shared.set(key, mat);
     }
     const mesh = new THREE.Mesh(part.geometry, mat);
