@@ -299,6 +299,7 @@ scripts/check-species-trait.mjs 品种专属特征（15 项：该有的有/不�
 scripts/check-eye.mjs 复眼可读性（14 项：face 特写眼区 p99 高于周围头壳 20%、高光确实来自角膜）
 scripts/check-abdomen-visibility.mjs 腹侧可读性（17 项：vent 视角腹面非黑占比比基线高 ≥15pp、棱线对比 ≥1.2、腿不跟着亮）
 scripts/check-bump.mjs 表面细节（32 项：主力 6 类带 TEXCOORD_0+TANGENT+COLOR_0、bumpMap 只挂有 UV 的、像素差异 ≥1%、体积 ≤25%）
+scripts/check-game-silhouette.mjs 游戏机位辨识度（口径一致性 + 三款两两可辨 + ironfrost 角突在真实对局帧可辨）
 scripts/animation-check.mjs 动画/材质自检（17 项，含「改名后静默失去材质」检测）
 scripts/inspect-model.mjs + model-inspector.html  逐视角模型截图（/__insp）
 scripts/render.js  Playwright 截图自检
@@ -307,7 +308,7 @@ scripts/render.js  Playwright 截图自检
 ## 验证
 
 ```bash
-npm test                # 冒烟（23 项）+ 平衡性回归 + 镜像/腹节/几何体检 + 品种特征/材质/复眼/表面细节/腹侧，任一失败退出码非 0
+npm test                # 冒烟（23 项）+ 平衡性回归 + 镜像/腹节/几何体检 + 品种特征/材质/复眼/表面细节/腹侧/游戏机位，任一失败退出码非 0
 npm start               # 另开终端
 node scripts/render.js /tmp        # 截图自检：页面无错误、蛐蛐在安全区
 npm run anim                       # 动画/材质自检（17 项）：腿在动、三角步态反相、技能姿态、材质命中
@@ -315,6 +316,7 @@ npm run check:material             # 材质差异自检（32 项，自己起临�
 npm run check:eye                  # 复眼可读性（14 项，自己起临时服务 + SwiftShader 截图）
 npm run check:bump                 # 表面细节（32 项，UV 落盘 / bumpMap 挂载 / 像素可见，自己起临时服务）
 npm run check:abdomen:visibility   # 腹侧可读性（17 项，vent 视角腹面/棱线，自己起临时服务）
+npm run check:game-silhouette      # 游戏机位辨识度（口径 + 三款两两可辨 + 角突在真实对局帧可辨，自己起临时服务）
 npm run check:snapshot             # 截图回归（需服务端）：与基线逐像素比对，改材质会被抓
 npm run check:snapshot:update      # 确认画面变化符合预期后重建基线（基线入 git）
 node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8 视角模型截图
@@ -323,7 +325,7 @@ node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8
 注意 `npm test` 不需要服务端（每个脚本自己起 in-process app），而 `render.js` / `check:snapshot`
 需要 `npm start` 先跑起来，所以没串进 `npm test`——改模型或改 `cricket.js` 材质之后要单独跑一次。
 
-`npm test` 由九个脚本串联而成，分开也能单独跑：
+`npm test` 由十个脚本串联而成，分开也能单独跑：
 
 | npm 脚本 | 脚本 | 查什么 |
 |---|---|---|
@@ -337,6 +339,7 @@ node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8
 | `npm run check:eye` | `check-eye.mjs` | face 特写眼区 p99 比周围头壳高 ≥20%，且关掉角膜后亮度明显下降（见下） |
 | `npm run check:bump` | `check-bump.mjs` | 主力 6 类带 TEXCOORD_0+TANGENT+COLOR_0、bumpMap 只挂有 UV 的部件、带/摘 bump 像素差 ≥1%、体积增长 ≤25%（见下） |
 | `npm run check:abdomen:visibility` | `check-abdomen-visibility.mjs` | vent 视角腹面非黑占比 ≥ 基线 +15pp、棱线 vs 邻接腹面 p50 ≥1.2、腿 p50 ≤45（见下） |
+| `npm run check:game-silhouette` | `check-game-silhouette.mjs` | 游戏真实机位（view=game）下的辨识度：镜头口径与 updateCamera 逐项一致、三款两两形状或体色可辨、ironfrost 角突仍可读（见下） |
 | `npm run check:snapshot` | `snapshot-check.mjs` | 截图回归：真实材质渲染 vs 基线逐像素比对（需服务端） |
 
 品种列表在 `check-mirror.mjs` / `check-abdomen.mjs` / `smoke.mjs` 里都**从
@@ -636,20 +639,29 @@ tiger↔ironfrost 50%、assassin↔ironfrost 55%，均在 35%~65%。
 - **内外判定用「最近三角形 + 面法线符号」而不是射线奇偶**。根部顶点距头壳表面
   ~0.1mm，射线在贴面处会因自退化三角形抖动，判反了就会说「粘上去的」。
 
-实测（T11 第三版参数，R0=0.88 / L1=3.00 / OUT=1.30）：
+实测（T12 定稿参数，R0=0.88 / L1=5.00 / OUT=1.30；T11 原 L1=3.00）：
 
 ```
 tiger      头壳顶 8.17mm                     span 65.19mm
 assassin   头壳顶 7.65mm                     span 79.95mm
-ironfrost  头壳顶 7.48mm   角突顶 10.31mm    span 59.82mm
+ironfrost  头壳顶 7.48mm   角突顶 12.28mm    span 59.82mm
 ```
 
-- 角突让自身头顶高出自己头壳 **+4.7% span**（门槛 2.5%）；是整模最高点
-  （10.31 ≥ 触角梢 10.20mm）。
-- 跨款：比 tiger 头壳顶高 **26.2%**、比 assassin 高 **34.8%**（门槛 8%）。
-  像素层同口径实测 face 视角 ironfrost 164px / tiger 123px / assassin 81px。
+- 角突让自身头顶高出自己头壳 **+8.0% span**（门槛 2.5%）；是整模最高点
+  （12.28 ≥ 触角梢 10.20mm）。
+- 跨款：比 tiger 头壳顶高 **50.3%**、比 assassin 高 **60.5%**（门槛 8%）。
+  像素层同口径实测 face 视角 ironfrost 164px / tiger 123px / assassin 81px，
+  游戏机位见 `check-game-silhouette`（高出头壳 21px、占全模高 16.4%）。
 - 根部：两侧各 7 个根部顶点，离头壳最远 0.356mm，100% 在壳内；`horn_base↔horn_tip`
   接缝最近 0.0002mm。
+
+L1 从 3.00 提到 5.00 是 T12 的决定：特写机位 3.00mm 已让 face 视角辨识度翻倍，
+但**游戏真实机位**（46° 俯视、FOV 36、RIM_Y 压相机高度）下这对角突只高出头壳
+14px（1440×900 画面的 1.6%）—— 动态对局里读不出。T12 先试 4.20mm（17px，1.9%，
+差 1px 未过「占画面高 ≥2%」门槛），定稿 5.00mm（21px，16.4% 全模高）。根部埋深
+`surface-0.30` 不变，贴合自动保持；UV atlas 会因角突段变长而重排（MaxRects 全局
+打包），全模 bump 采样位置随之微移——外观属预期变化，`check:snapshot --update`
+重建基线即可。
 
 **特征清单是人类知识，得手维护**：脚本能看出「ironfrost 有 horn」，但没法知道
 「该不该有」。所以 `TRAITS` 表（部件名、归属品种、贴合对象、注释引用的段）和三款
@@ -664,6 +676,66 @@ ironfrost  头壳顶 7.48mm   角突顶 10.31mm    span 59.82mm
 （`ANT_PROF` 里 `0.44*cos/sin`）一模一样，face 视角下头顶那两根细棍被读成
 **第二对触角**，品种差异反而变成了混淆。拉到 0.88mm（2 倍）后长径比从 6.5:1 降到
 3.4:1，剪影上才是一段粗锥。
+
+### `scripts/check-game-silhouette.mjs`：游戏机位辨识度
+
+前面所有模型检查（`model-check` / `check-mirror` / `check-eye` / `check-bump` /
+`check-abdomen-visibility` / `check:snapshot`）都跑在 `/__insp` 的**特写机位**：相机推到
+`size.length()*zoom`，模型保持各自原始体长（tiger 65mm / assassin 80mm / ironfrost 60mm）。
+但玩家一帧都看不到那个机位 —— 真实对局（`public/js/main.js` 的 `updateCamera`）里：
+
+| 游戏实际做的 | 对模型含义 |
+|---|---|
+| 三款统一缩到 `MODEL_EXTENT_X = 0.05`（50mm 体长，tiger 另乘 1.02） | 原始体长差 65/80/60mm **被抹平** |
+| `wantedDist = 0.155 + min(0.085, sep*0.42)`、`elevation = 0.80 + sep*0.18` | 约 **46°~48° 俯视侧视** |
+| `RIM_Y = 0.118`（罐壁高），相机 `.y` 不低于 `rimY+0.008` | 低仰角被硬约束抬回罐口上方 |
+| `FOV 36°`、纵横比 1.6（`renderer.js`） | 画面 1440×900，主体宽 ~26% |
+| `lookTarget.y += dist*0.10` | 主体被抬进 HUD 之间的安全区 |
+
+在这套机位下，「轮廓长度」被统一，**「宽」被 46° 俯视投影成「高」**，特写里清楚的
+角突缩到十几像素。于是「特写全绿、游戏里认不出」完全可能，而且没有任何一条断言能抓。
+
+脚本分三层拦：
+
+1. **口径一致性**：`scripts/model-inspector.html` 的 `view=game` 把本次镜头参数挂在
+   `window.__gameCam`；本脚本按 `updateCamera`/`renderer` 公式**在脚本里独立重算**
+   （dist / 仰角 / FOV / RIM_Y 下限 / 纵横比），与页面值逐项比对。任何一项漂移就 FAIL ——
+   防止「检视页改错了镜头」或「游戏改了参数没同步」，避免量的是玩家看不到的机位。
+2. **三款两两综合可辨**：每对至少满足其一 —— 形状（躯干剪影高宽比相对差 ≥50% 或
+   像素面积差 ≥40%）**或** 体色（躯干平均色 CIE76 ΔE ≥20）。允许「或」是因为三款产品
+   分工不同：tiger↔assassin、assassin↔ironfrost 靠形状；而 **tiger↔ironfrost 形状几乎
+   相同（面积差 1%），靠的是体色（ΔE 40.3，全场景最高）**。强求三对都靠剪影等于逼着
+   破坏 tiger/ironfrost 各自合理的剪影。
+3. **ironfrost 角突可辨**：`horn_*` 剪影梢比 `head+clypeus` 剪影顶高出 ≥ 画面高的 2%
+   （=18px），占全模高 ≥12%，且落在头壳水平范围内。这条是 T11「兑现了特征但游戏里
+   看不到」的延续。
+
+**躯干口径剔除触角/足/尾须**：全模剪影的上下缘永远被触角梢（`ant_l/r`）与爪尖
+（`claw_*`）撑满，三款几乎一样（371×126 / 363×111 / 363×128）—— 那是摆动的细长附件，
+不是身体形状。玩家辨品种看身体，所以剪影只留 `body/pronotum/neck/head/clypeus/wing +
+眼 + 角突`。
+
+实测（`view=game`、`gameSep=0.10`、`realmat=1`、洋红背景取剪影）：
+
+| 品种 | 全模剪影 | 躯干剪影 | 躯干高宽比 | 躯干体色 | 角突高出头壳 |
+|---|---|---|---|---|---|
+| tiger | 365×125 | 193×69 | 0.358 | rgb(95,40,22) | — |
+| assassin | 357×110 | 184×40 | 0.217 | rgb(55,62,46) | — |
+| ironfrost | 356×127 | 183×82 | 0.448 | rgb(115,109,116) | **20px / 15.7%** |
+
+- 两两差异：tiger-assassin 高宽比差 64% / 面积差 77%；assassin-ironfrost 106% / 79%；
+  tiger-ironfrost 形状接近（25% / 1%）但 **ΔE 40.5**。
+- 实测镜头：dist 0.197m / 仰角 46.87° / FOV 36° / rimY 0.126 / aspect 1.6 / midY 0.0047
+  / camY 0.1485 / lookY 0.0244 —— 与 `updateCamera` 稳态逐项一致（`camY = midY + dist*sin(elev)`、
+  `lookY = midY + dist*0.10` 两项同构性也单独断言）。
+
+**误设过的断言**：初版要求「角突是全模最高点」，但**触角本来就比角突高**（触角梢
+y=482 vs 角突梢 489/485），那条会在正确的模型上永久 FAIL。真正的判据是「角突从头部
+水平范围内长出」——角突可以低于触角，但不能飘到体侧。
+
+改 `public/js/main.js` 的相机公式、`renderer.js` 的 FOV、或 `config.mjs` 的罐壁高时，
+必须同步 `check-game-silhouette.mjs` 顶部的 `GAME` 常量区，否则口径断言会 FAIL ——
+这正是它存在的意义。
 
 ## 已知边界
 

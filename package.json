@@ -17,10 +17,11 @@
     "check:material": "node scripts/material-check.mjs",
     "check:eye": "node scripts/check-eye.mjs",
     "check:bump": "node scripts/check-bump.mjs",
-    "test": "node scripts/smoke.mjs && node scripts/balance.mjs && node scripts/check-mirror.mjs && node scripts/check-abdomen.mjs && node scripts/model-check.mjs --strict && node scripts/check-species-trait.mjs && node scripts/material-check.mjs && node scripts/check-eye.mjs && node scripts/check-bump.mjs && node scripts/check-abdomen-visibility.mjs",
+    "test": "node scripts/smoke.mjs && node scripts/balance.mjs && node scripts/check-mirror.mjs && node scripts/check-abdomen.mjs && node scripts/model-check.mjs --strict && node scripts/check-species-trait.mjs && node scripts/material-check.mjs && node scripts/check-eye.mjs && node scripts/check-bump.mjs && node scripts/check-abdomen-visibility.mjs && node scripts/check-game-silhouette.mjs",
     "check:snapshot": "node scripts/snapshot-check.mjs",
     "check:snapshot:update": "node scripts/snapshot-check.mjs --update",
-    "check:species-trait": "node scripts/check-species-trait.mjs"
+    "check:species-trait": "node scripts/check-species-trait.mjs",
+    "check:game-silhouette": "node scripts/check-game-silhouette.mjs"
   },
   "dependencies": {
     "three": "0.170.0",

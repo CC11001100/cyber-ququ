@@ -68,6 +68,23 @@ function deriveVariant(u) {
   const m = /cricket_([a-z0-9_-]+)\.glb$/.exec(u || '');
   return m ? m[1] : 'tiger';
 }
+// ---- view=game 的模型缩放 ----
+// 其余视角都是检视页特写：模型保持 scale=1（各自原始 60~80mm 体长），相机沿
+// 固定方向推到 size*zoom 的距离。但玩家从来看不到这个机位 —— 真实对局里
+// 三款模型都被 public/js/main.js 的 MODEL_EXTENT_X=0.05 统一缩到 50mm 体长
+// （品种间只留 tiger 1.02 的微调），因为同级对局不能靠体型占便宜。
+// 于是「原始体长差 65/80/60mm」在游戏里被抹平，辨识度必须来自**形状**而非大小。
+// 要让「玩家看到的那一帧」可断言，就必须先在这个统一的世界尺寸下渲染，否则
+// 量出来的轮廓比例是特写尺寸的，和游戏里不是一回事。
+const viewEarly = params.get('view') || 'iso';
+const GAME_EXTENT = 0.05;   // 与 public/js/main.js MODEL_EXTENT_X 对齐
+if (viewEarly === 'game') {
+  const variantKey = params.get('variant') || deriveVariant(modelUrl);
+  const sizeMul = variantKey === 'tiger' ? 1.02 : 1.0;
+  const rawLen = new THREE.Box3().setFromObject(root).getSize(new THREE.Vector3()).x;
+  root.scale.setScalar((GAME_EXTENT * sizeMul) / rawLen);
+  root.updateMatrixWorld(true);
+}
 const box = new THREE.Box3().setFromObject(root);
 const size = box.getSize(new THREE.Vector3());
 const center = box.getCenter(new THREE.Vector3());
@@ -152,8 +169,56 @@ if (tgt === 'head') {
   const node = root.getObjectByName(tgt);
   if (node) look = new THREE.Box3().setFromObject(node).getCenter(new THREE.Vector3());
 }
-cam.position.copy(look).addScaledVector(v, dist);
-cam.lookAt(look);
+if (view === 'game') {
+  // view=game：把「玩家真实看到的那一帧」复制过来。
+  // 参数逐项对齐 public/js/main.js 的 updateCamera（稳态）：
+  //   dist   = 0.155 + min(0.085, sep*0.42)         —— 跟随镜头距离（sep=双虫间距）
+  //   elev   = 0.80 + sep*0.18                       —— 仰角（rad），约 46°~48° 俯视
+  //   FOV 36° 纵向 / 1.6 纵横比                       —— renderer.js 的 BASE_FOV/BASE_ASPECT
+  //   RIM_Y  = 0.118 + 0.008 硬下限                  —— 相机不低于罐口（wallHeight=0.118）
+  //   look   = mid + dist*0.10 的高度偏移            —— 构图把注视点抬高
+  // 相机方位：沿 +Z（垂直于体轴）侧向俯视，与「双虫对峙、从罐外侧看」一致。
+  // 画布直接渲染到游戏的 1440×900：竖直像素尺度与游戏逐像素一致，
+  // 横向也一致 —— 于是这里量出的剪影高/宽就是玩家画面里的高/宽，不用再换算。
+  const gameSep = parseFloat(params.get('gameSep') ?? '0.10');
+  const distM = 0.155 + Math.min(0.085, gameSep * 0.42);
+  const elevM = 0.80 + gameSep * 0.18;
+  const RIM_Y = 0.118;
+  // 与游戏同构：updateCamera 里相机与注视点都以 mid.y（双虫中心高度）为基准，
+  // camera.y = mid.y + dist*sin(elev)、lookTarget.y = mid.y + dist*0.10。
+  // 这里用模型包围盒中心 y 当 mid.y（游戏里双虫中心也就在躯干高度上，量级一致）。
+  const midY = center.y;
+  const cosE = Math.cos(elevM);
+  const sinE = Math.sin(elevM);
+  const horiz = distM * cosE;
+  let camY = midY + distM * sinE;
+  if (camY < RIM_Y + 0.008) camY = RIM_Y + 0.008;   // 硬约束：不低于罐口（绝对高度）
+  renderer.setSize(1440, 900);
+  gy.visible = false;                                // 地面会污染"非背景=物体"的剪影掩码
+  cam.aspect = 1440 / 900;
+  cam.fov = 36;
+  cam.updateProjectionMatrix();
+  // 方位：updateCamera 的 azimuth 取双虫连线的垂线方向（sideX=-dz/l, sideZ=dx/l），
+  // 即相机**垂直于体轴**俯视。这里把体轴取为模型长轴（GLB X），于是相机落在 ±Z 侧的
+  // 正侧方 —— 双虫沿体轴对峙时就是这一帧，也是对局里最常见的构图。
+  cam.position.set(center.x, camY, center.z + horiz);
+  const lookY = midY + distM * 0.10;                  // 同游戏 lookTarget.y += dist*0.10
+  cam.lookAt(new THREE.Vector3(center.x, lookY, center.z));
+  // 把本次真正用到的镜头参数暴露给检查脚本：断言"view=game 确实复制了
+  // updateCamera 的稳态参数"，而不是脚本自己另算一套。参数名与
+  // public/js/main.js 的公式一一对应，便于 check-game-silhouette 逐项核对。
+  window.__gameCam = {
+    gameSep, distM, elevM,
+    elevDeg: (elevM * 180) / Math.PI,
+    fovDeg: 36, rimY: RIM_Y + 0.008,
+    midY, camY, camZ: center.z + horiz, horiz, lookY,
+    lookLift: distM * 0.10,
+    aspect: 1440 / 900,
+  };
+} else {
+  cam.position.copy(look).addScaledVector(v, dist);
+  cam.lookAt(look);
+}
 renderer.render(scene, cam);
 window.__ready = true;
 window.__size = size.toArray();
