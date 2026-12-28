@@ -79,6 +79,10 @@ export function createRenderer(canvas) {
   accentB.position.set(0.10, 0.10, -0.08);
   scene.add(accentB);
 
+  // 罐底反光（T9）不在这里：蛐蛐每帧在场地里移动，固定位置的点光只对
+  // 走过原点的个体有效。它挂在 rig 自身（public/js/cricket.js 的 buildRig），
+  // 跟着蛐蛐走，任何位置都有同样的腹侧兜光。
+
   const BASE_FOV = 36;
   const BASE_ASPECT = 1.6;
   function resize() {

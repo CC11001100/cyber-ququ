@@ -296,6 +296,7 @@ scripts/check-abdomen.mjs 腹部体节棱线 + 距刺/跗爪几何断言
 scripts/model-check.mjs  部件间几何体检（脱离/重叠/退化/整体尺度）
 scripts/material-check.mjs 材质差异自检（30 项：品种手感参数、材质共享、COLOR_0 生效）
 scripts/check-eye.mjs 复眼可读性（14 项：face 特写眼区 p99 高于周围头壳 20%、高光确实来自角膜）
+scripts/check-abdomen-visibility.mjs 腹侧可读性（17 项：vent 视角腹面非黑占比比基线高 ≥15pp、棱线对比 ≥1.2、腿不跟着亮）
 scripts/animation-check.mjs 动画/材质自检（17 项，含「改名后静默失去材质」检测）
 scripts/inspect-model.mjs + model-inspector.html  逐视角模型截图（/__insp）
 scripts/render.js  Playwright 截图自检
@@ -310,6 +311,7 @@ node scripts/render.js /tmp        # 截图自检：页面无错误、蛐蛐在�
 npm run anim                       # 动画/材质自检（17 项）：腿在动、三角步态反相、技能姿态、材质命中
 npm run check:material             # 材质差异自检（30 项，自己起临时服务，不需要 npm start）
 npm run check:eye                  # 复眼可读性（14 项，自己起临时服务 + SwiftShader 截图）
+npm run check:abdomen              # 腹侧可读性（17 项，vent 视角腹面/棱线，自己起临时服务）
 npm run check:snapshot             # 截图回归（需服务端）：与基线逐像素比对，改材质会被抓
 npm run check:snapshot:update      # 确认画面变化符合预期后重建基线（基线入 git）
 node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8 视角模型截图
@@ -329,6 +331,7 @@ node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8
 | `npm run modelcheck` | `model-check.mjs --strict` | 部件间几何体检（见下） |
 | `npm run check:material` | `material-check.mjs` | 三款材质族逐项比对设计表 + 材质共享 + COLOR_0 生效（见下） |
 | `npm run check:eye` | `check-eye.mjs` | face 特写眼区 p99 比周围头壳高 ≥20%，且关掉角膜后亮度明显下降（见下） |
+| `npm run check:abdomen` | `check-abdomen-visibility.mjs` | vent 视角腹面非黑占比 ≥ 基线 +15pp、棱线 vs 邻接腹面 p50 ≥1.2、腿 p50 ≤45（见下） |
 | `npm run check:snapshot` | `snapshot-check.mjs` | 截图回归：真实材质渲染 vs 基线逐像素比对（需服务端） |
 
 品种列表在 `check-mirror.mjs` / `check-abdomen.mjs` / `smoke.mjs` 里都**从
@@ -451,6 +454,71 @@ shade 取 1.40 而不是 1.00：1.00 时三款分别是 +151% / +54% / +13%，ir
 （`isCornea:false, shade 1.00, rough 0.10, metal 0.55`）→ 9 条 FAIL（三款"只高
 13%、81%、73%"+"关掉角膜后仍有 90%、123%、138%"）；把 cornea 规则整条删掉（退回
 body）→ 7 条 FAIL。还原后 14 项全过。
+
+### `scripts/check-abdomen-visibility.mjs`：腹侧可读性（17 项）
+
+几何、材质、截图回归、复眼四层都看不见「腹面黑成一块」这个问题：
+
+- 场景里所有灯都在蛐蛐**上方**（key/fill/rim 的 Y 分量全为正、spot 在头顶、
+  hemisphere 的地面色近黑），腹面法线朝下，收不到任何一盏的直射。
+- 于是 vent 视角（唯一能看见腹节棱线的角度，正面/侧面全被翅盖住）里腹侧是
+  纯 0 的黑块，9 条 `abd_ring` 棱线在纯黑上完全读不出来。
+- 原 `spine` 族 `shade 0.55` 让棱线**比体色暗 45%**，与被打亮的腹面同向趋同，
+  9 条节线糊成一片"更暗的糊斑"。
+
+T9 的三处改动：
+
+1. **棱线独立成 `ridge` 材质族**：`shade 1.35`（亮环）+
+   `glow: {color:'#ffd8a8', strength:0.14}`（自发光亮边）。0.085mm 的细管在
+   掠射光下靠 roughness 拉不出稳定高光，自发光把它从"整体亮一档"变成"自带亮脊"。
+   铁甲有品种覆盖 `_ridge: {rough: 0.60}`（细管太光滑会反白成硬高光、看不出节线）。
+2. **罐底反光挂在 rig 自身**（`cricket.js` 的 `buildRig`，`pitchGroup` 下）：
+   `PointLight('#ffb878', 0.20, 0.25×体长, 1.6)`，位置在脚底平面下方 `0.12×体长`。
+   不能放 `renderer.js` 的场景里：蛐蛐每帧在场地里移动，固定位置的点光只对
+   走过原点的个体有效。灯必须在腹面**下方**（负 y）—— 第一版放 `y=+0.006`
+   埋进身体，腹面法线朝下、`dot(N,L)<0`，实测补光完全无效。
+3. **tiger 体色 `#54270f → #7d421c`**（线性亮度 0.034 → 0.098）：
+   原来 tiger 0.034 / assassin 0.126 / ironfrost 0.245 差 4~7 倍，同一盏灯下
+   tiger 永远差 8pp。提亮后三款明度比 1.51 / 2.94 / 1.95（material-check 断言 ≥1.5）。
+
+| 断言 | 量法 | 拦什么 |
+|---|---|---|
+| 腹面非黑占比 ≥ 基线 +15pp | A=全模、B=隐藏 `body,outline_body,abd_ring_.*,outline_abd_ring_.*`；差分像素=「可见躯干」；统计亮度 ≥32 占比 | 腹面又压回黑块（灯被删/被移到 ±y 正值/灯被从 rig 摘掉） |
+| 棱线 p50 ≥ 邻接腹面 p50 × 1.20 | A=全模、B=隐藏棱线；棱线=差分像素、邻接腹面=棱线外扩 10px 环内的可见像素 | 棱线又比腹面暗（退回 `spine` shade 0.55）或淹没在腹面里 |
+| 棱线 p50 ≥ 60 | 同上 | 整张图被压黑、对比度虚高 |
+| 腿 p50 ≤ 45 | 只显示腿（`only` 正则列足部全部部件），用 A 图的亮度 | 补光过头变成"从地里发光" |
+| 腹面 ≥250 ≤ 1% | 可见躯干像素里亮度 ≥250 的占比 | 过曝 |
+| 页面无 JS 错误 / 无外部资源 | 与 material-check 同一套钩子 | 零外部资源约定被破坏 |
+
+基线 `BASELINE_PCT` 写死的是 **HEAD 版本（T8 后、T9 前）** 实测值
+（tiger 28.5 / assassin 35.3 / ironfrost 23.0）。要重算：`git stash` 掉
+`public/js/cricket.js` 与 `src/fighters.mjs` 后跑 `node scripts/check-abdomen-visibility.mjs --baseline`。
+只写绝对阈值（如"≥50%"）会让基线本来就高的品种失去意义 —— assassin 基线 35.3%
+是它的体色本来就最亮。
+
+三款实测（vent / zoom 1.05 / `target=abdomen` / `realmat=1`，洋红背景取剪影）：
+
+| 品种 | 腹面 ≥32（基线→新） | 增量 | 棱线 p50 | 邻接腹面 p50 | 对比 | 腿 p50 |
+|---|---|---|---|---|---|---|
+| tiger | 28.5% → 73.2% | +44.7pp | 98 | 34 | 2.88 | 22 |
+| assassin | 35.3% → 81.3% | +46.0pp | 109 | 53 | 2.04 | 34 |
+| ironfrost | 23.0% → 83.5% | +60.5pp | 118 | 57 | 2.08 | 34 |
+
+基线时棱线对比是 **0.34 / 0.18 / 0.15**（棱线比腹面更暗 —— 这就是原来糊成一片的
+量化形态），三款可见棱线像素只有 3254 / 1862 / 5673 px；改后 7979 / 3774 / 9434 px。
+
+**为什么不断言"数连通域=9 条"**：棱线是真实几何、一直都在，腿会盖住中段、翅会切断
+两侧；列投影实现在基线和新版都数出 26~31 个峰（腿边缘碎块混进来），这个数不区分
+"看得见"和"看不见"。真正的差异在棱线的**亮度**和**与腹面的对比**，所以量这两个。
+
+**踩过的两个坑**（都写进了代码注释，防止下一轮重复）：
+
+- 检视页原来只把 `rig.model` 加进场景，而 T9 的灯挂在 `outer→pitchGroup` 上 ——
+  量出来的永远是"没有补光"的旧值，改 `cricket.js` 的灯参数一个像素都不变。
+  现在挂整个 `rig.outer`（只摘掉 badge 名牌与接触阴影），层级与游戏完全一致。
+- ES 模块在同一浏览器进程里会被缓存，`MATERIAL_RULES` 在模块**首次加载时**取。
+  调参后重开页面还是旧材质 —— 实测改了 4 组参数、4 次一模一样像素，白扫一轮。
+  检视页现在支持 `bust=<ms>` 并把它拼进 `import` 的 query。
 
 冒烟里的两条**几何断言**同样是为了拦静默退化，并且都做过反向验证
 （故意改坏 → 用例失败 → 恢复 → 通过）：

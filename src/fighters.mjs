@@ -10,7 +10,12 @@ export const FIGHTER_VARIANTS = {
     archetype: '顶翻型',
     size: 1.08,
     palette: {
-      body: '#54270f',
+      // T9 腹侧可读性：原 #54270f 的线性亮度只有 0.034（G 通道 0x27 仅 0.0199），
+      // 与 assassin 的 0.14、ironfrost 的 0.24 差 4~7 倍 —— 同一盏罐底反光下
+      // tiger 的腹面仍然读不出来（T9 实测 vent 可见躯干 ≥32 仅 24.9%，目标 +15pp
+      // 达不到）。提到 #7d421c（线性亮度 0.098）后三款站在同一档，体色仍然是
+      // 三款里最暗的赤砂，色相（H≈20°）与 accent/highlight 的暖锈体系不变。
+      body: '#7d421c',
       accent: '#9a3d1c',
       highlight: '#d08b4a',
       wing: '#7d5128',

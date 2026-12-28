@@ -20,6 +20,25 @@ export const MATERIAL_RULES = {
   body:     { role: 'body',   shade: 1.00, rough: 0.60, metal: 0.10, bump: 'scale' },
   pron:     { role: 'body',   shade: 0.86, rough: 0.46, metal: 0.16, bump: 'scale', gloss: 0.5 },
   head:     { role: 'body',   shade: 0.94, rough: 0.62, metal: 0.10, bump: 'scale' },
+  // 腹节棱线（T9）：role 仍是 body，但 shade 由 0.55 提到 1.35 —— **亮环**。
+  //
+  // 为什么必须反过来：真实蟋蟀的腹节后缘是**硬化凸脊**，凸起 0.1~0.2mm，受到
+  // 腹侧来光时比周围软腹面更亮；而 shade 0.55 让它比体色暗 45%，在 vent 视角下
+  // 与被打亮的腹面**同向**趋同（实测棱线 p50 只有腹面的 1/2，二值化后棱线比
+  // 腹面还暗，9 条节线读成一片"更暗的糊斑"）。改成亮环后棱线比腹面亮 1.4~1.6 倍，
+  // 「9 条」才读得出来。数值由 scripts/check-abdomen-visibility.mjs 标定：
+  // 再低（1.20 以下）腹底窄带里棱线与腹面对比 < 1.3；再高（1.45 以上）tiger 的
+  // 腹底窄带出现 ≥250 的过曝像素（4.4%），铁甲更到 5%。
+  ridge:    { role: 'body',   shade: 1.35, rough: 0.68, metal: 0.08, bump: 'scale',
+              // 亮边：硬化棱线上的高频反光。没有它就只有"整体亮一档"，在腹面
+              // 本身已经接近 45 亮度时只剩 1.2 倍对比；加上自发光后棱线自带
+              // 一道不随光照角度消失的亮脊（实测把对比抬到 1.5~1.7，且三款
+              // 都无过曝像素）。数值 0.14 是扫描定的：0.20 时对照度接近体色
+              // 反超（对比掉回 1.5），0.10 以下在 tiger 上只有 1.2 倍。
+              glow: { color: '#ffd8a8', strength: 0.14 } },
+  // 颈膜（neck）仍走这一档。它和棱线同属 spine 材质族（material-check 的
+  // FAMILY_PARTS 把 neck 与 abd_ring_* 归在一起），但颈膜是深色窄环、不需要
+  // 亮边，所以规则对象与 ridge 分开、shade 保持原来的 0.55。
   spine:    { role: 'body',   shade: 0.55, rough: 0.70, metal: 0.06, bump: 'scale' },
   eye:      { role: 'eye',    shade: 1.00, rough: 0.10, metal: 0.55 },
   antenna:  { role: 'body',   shade: 0.62, rough: 0.80, metal: 0.02 },
@@ -76,7 +95,9 @@ export const VARIANT_RULES = {
     _head: { rough: 0.26 },
     _pron: { rough: 0.24 },
     _rim:  { rough: 0.16, metal: 0.30, gloss: 1.0 },
-    _spine: { rough: 0.46 },
+    // 棱线比铁甲主体略软一档：它是 0.085mm 的细管，太光滑会在掠射光下
+    // 变成一条硬高光反白，反而看不出"一圈节线"的形状。
+    _ridge: { rough: 0.60 },
     // 细长附肢不跟着拉低粗糙度：触角/尾须只有几像素宽，低粗糙度只会变成
     // 一条硬高光反白，反而看不出形状。这里比铁甲主体略软，保持细线可辨。
     _antenna: { rough: 0.62 },
@@ -110,7 +131,17 @@ export function ruleFor(partName, variant) {
   // tspur（胫节距刺）/ claw（跗爪）同样是足部附件，别漏在正则外 ——
   // 漏掉就会静默 fallback 成体色，animation-check 的材质断言会抓住。
   if (/^(coxa|femur|knee|tibia|ankle|tarsus|spur|tspur|claw)_/.test(n)) return resolve(MATERIAL_RULES.leg, 'leg');
-  if (/^abd_ring_/.test(n)) return resolve(MATERIAL_RULES.spine, 'spine');
+  // 腹节棱线（T9）：走 ridge 而不是 spine。neck 仍走 spine（同一族表项、
+  // 同一套 rough/metal），但棱线要额外的亮环 + 亮边，见 ridge 的注释。
+  // family 仍传 'spine' —— material-check 的 FAMILY_PARTS 把 neck 与
+  // abd_ring_* 归在 spine 族，族归属不能改；只换规则对象。
+  // 腹节棱线（T9）：走 ridge 而不是 spine。neck 仍走 spine（同一族表项、
+  // 同一套 rough/metal），但棱线要额外的亮环 + 亮边，见 ridge 的注释。
+  // family 传 'ridge'：T9 起棱线是独立材质族（material-check 的 FAMILY_PARTS
+  // 把 neck 归 spine、abd_ring_* 归 ridge）。传 'spine' 会让铁甲的 _spine 覆盖
+  // （rough 0.46，为哑光颈膜定的）静默套到棱线上 —— 棱线不是哑光表面，
+  // 它要的是硬凸脊的手感，被覆盖后整族手感断言就会对不上设计表。
+  if (/^abd_ring_/.test(n)) return resolve(MATERIAL_RULES.ridge, 'ridge');
   // 口器：上颚基节用深色硬片，齿尖单独更暗一档（否则咬合处会糊成一片）
   if (/^mand_(l|r)_tooth$/.test(n)) return resolve(MATERIAL_RULES.tooth, 'tooth');
   if (/^(mand_|clypeus)/.test(n)) return resolve(MATERIAL_RULES.pron, 'pron');
@@ -169,6 +200,15 @@ function tint(baseMat, rule, palette, hasUV = false) {
   }
   mat.envMapIntensity = rule.gloss ?? 0.35;
   mat.side = THREE.DoubleSide;
+  // 亮边（T9）：给"需要一道不随光照角度消失的高光脊"的部件挂自发光。
+  // 只给棱线用——它是 0.085mm 半径的细管，腹侧来光是掠射，靠 roughness 拉不出
+  // 稳定高光；自发光把它从"整体亮一档"变成"自带亮脊"。
+  // 颜色取暖白并非体色：腹面补光 '#ffb878' 是暖橙，亮脊必须比它更白才读得
+  // 出来；若取体色，tiger 的赤砂底会把亮脊染回同色系、对比反降。
+  if (rule.glow) {
+    mat.emissive = new THREE.Color(rule.glow.color);
+    mat.emissiveIntensity = rule.glow.strength;
+  }
   return mat;
 }
 
@@ -295,7 +335,7 @@ function buildRig(template, palette, scale) {
     // "同族共用一个材质"这条契约在总数上看不出来（13 ≤ 上限），是靠
     // scripts/material-check.mjs 逐族比对实例数才抓到的。
     const hasUV = !!part.geometry.attributes.uv;
-    const key = `${rule.role}:${rule.shade}:${rule.rough}:${rule.metal}:${rule.bump || '-'}:${rule.gloss ?? '-'}:${hasUV ? 'uv' : 'nouv'}`;
+    const key = `${rule.role}:${rule.shade}:${rule.rough}:${rule.metal}:${rule.bump || '-'}:${rule.gloss ?? '-'}:${rule.glow ? rule.glow.strength : '-'}:${hasUV ? 'uv' : 'nouv'}`;
     let mat = shared.get(key);
     if (!mat) {
       mat = tint(base, rule, palette, hasUV);
@@ -373,6 +413,33 @@ function buildRig(template, palette, scale) {
   shadow.position.y = 0.0004;
   shadow.renderOrder = -1;
   pitchGroup.add(shadow);
+
+  // ---- 罐底反光（T9）----
+  // 场景里所有灯都在蛐蛐上方（key/fill/rim 的 Y 分量全为正、spot 在头顶、
+  // hemi 的地面色近黑），腹面法线朝下收不到任何一盏的直射 → vent 视角下
+  // 腹侧是纯 0，9 条腹节棱线读不出来。
+  //
+  // 为什么不放在 renderer.js 的场景里：蛐蛐每帧都在场地里移动，固定位置的光
+  // 只对偶尔走过原点的个体有效。挂进 rig 自身后，它跟着蛐蛐走，任何位置、
+  // 任何朝向都是一致的腹侧兜光；检视页走 realmat 建 rig 时也自动继承，
+  // 不会出现"游戏和检视页两处各写一份、慢慢漂移"的情况。
+  //
+  // 挂 pitchGroup 而不是 outer：outer 会被 yaw 旋转，而腹侧兜光对朝向应当
+  // 各向同性；pitchGroup 只有俯仰/翻倒，翻倒时兜光跟着身体翻才是对的。
+  //
+  // 参数（由 scripts/check-abdomen-visibility.mjs 扫描定）：
+  //   强度 0.20 / 距离 0.25×体长 / 位置在脚底平面下方 0.12×体长。
+  // 强度 0.15 时玄青（体色三档里最亮的 0.126）只从 35.3% 提到 49.4%，差 15pp
+  // 门槛 0.9pp —— 它的对照度最低（p50 只到 32），说明给的是"全体抬价"而不是
+  // "把暗部拉起来"。0.20 把三款一起往上推一档，铁甲过曝余量最大（≥250 为 0）。
+  // 位置必须在腹面**下方**（负 y）：腹面与脚底同高（y≈0），灯放 0 或正值会
+  // 埋进身体里，腹面法线朝下、dot(N,L)<0，一点光都收不到——T9 第一版就是
+  // 把灯放在 y=+0.006，实测补光完全无效。
+  // 距离压到 0.25×体长是既要提亮腹面（≥32 从 8% 到 57~74%）又不让腿底跟着
+  // 一起亮（腿 p50 只到 15~25，再远衰减不足会变成"从地里发光"）。
+  const bounce = new THREE.PointLight('#ffb878', 0.20, template.lengthM * 0.25, 1.6);
+  bounce.position.set(0, -template.lengthM * 0.12, 0);
+  pitchGroup.add(bounce);
 
   // 身份标识：头顶一枚队伍色"名牌"（sprite，始终朝向镜头），
   // 比贴地环更可靠——不受俯视角度影响，也不会被身体挡住。

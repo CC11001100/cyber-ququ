@@ -29,7 +29,12 @@ const FAMILY_PARTS = {
   leg: ['femur_fore_l_a', 'tibia_mid_r_a', 'tarsus_hind_l', 'claw_hind_r_0'],
   pron: ['pronotum', 'clypeus'],
   head: ['head'],
-  spine: ['neck', 'abd_ring_1_l', 'abd_ring_4_r', 'abd_ring_8_l'],
+  // 颈膜（neck）仍走 spine 族。T9 起腹节棱线（abd_ring_*）拆成独立 ridge 族：
+  // 它是硬化凸脊，要亮环（shade 1.35）+ 亮边自发光，与哑光颈膜不是一套参数。
+  // 族归属按**实际材质规则**列，不按"都在体节位置"归类 —— 分成两族后
+  // material-check 才能逐族断言"棱线参数没被谁覆盖回去"。
+  spine: ['neck'],
+  ridge: ['abd_ring_1_l', 'abd_ring_4_r', 'abd_ring_8_l'],
   antenna: ['ant_l', 'ant_r', 'palp_l_b'],
   cerci: ['cer_l_0', 'cer_r_2'],
   eye: ['eye_l', 'ocellus'],
@@ -179,7 +184,7 @@ for (const v of VARIANTS) {
 // body/wing/eye 三种），腿会拿到 body 的 rough，三款腿仍"有差异"（因为
 // assassin 的 body 覆盖和 tiger 不同），但差异是错的。T7 第一版就是这么漏的，
 // 变异验证跑出"19 项全过"。所以这里逐族比对期望值，错一位就 FAIL。
-const RADIUS_FAMILIES = ['body', 'wing', 'leg', 'pron', 'head', 'spine', 'antenna', 'cerci', 'rim', 'tooth', 'cornea'];
+const RADIUS_FAMILIES = ['body', 'wing', 'leg', 'pron', 'head', 'spine', 'ridge', 'antenna', 'cerci', 'rim', 'tooth', 'cornea'];
 for (const fam of RADIUS_FAMILIES) {
   const bad = [];
   const got = [];

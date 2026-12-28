@@ -14,7 +14,12 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.shadowMap.enabled = true;
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#15110d');
+// bg=<rrggbb>：改背景色。默认 '#15110d' 与腹面暗部亮度撞在一起（背景亮度 18），
+// 于是"腹面全黑"的像素和背景分不开 —— 腹侧可读性检查需要一个与几何亮度完全
+// 不重叠的背景（洋红）来取**纯几何剪影**掩码。只影响截图，不影响游戏。
+const bgHex = params.get('bg');
+const bgColor = new THREE.Color(bgHex ? `#${bgHex}` : '#15110d');
+scene.background = bgColor;
 const loader = new GLTFLoader();
 const gltf = await loader.loadAsync(modelUrl);
 let root = gltf.scene;
@@ -24,7 +29,13 @@ let root = gltf.scene;
 // 必须走这个模式，否则改 cricket.js 里的材质规则它一点都不会变。
 const realMat = params.get('realmat') === '1';
 if (realMat) {
-  const { loadCricketTemplate, createCricketRig } = await import('/js/cricket.js');
+  // bust=<ms>：给这次 import 加一个唯一 query，强制重新拉 cricket.js。
+  // 不加的话，同一个浏览器进程里第二次打开检视页会命中 ES 模块缓存 ——
+  // 它在**模块首次加载时**取 MATERIAL_RULES，之后改源码（ridge 的 shade/glow）
+  // 重开页面也不会生效。T9 调参时就踩了这个坑：改了 4 组窗格参数、4 次都是
+  // 一模一样的像素值，白扫了一轮。
+  const bust = params.get('bust') || '';
+  const { loadCricketTemplate, createCricketRig } = await import(`/js/cricket.js${bust ? '?b=' + bust : ''}`);
   const variant = params.get('variant') || deriveVariant(modelUrl);
   // palette 从 /api/v1/meta 取，不在检视页里再抄一份 —— 抄一份的后果是
   // 改了 fighters.mjs 的配色后截图回归还在比旧色，等于没验。
@@ -38,7 +49,15 @@ if (realMat) {
   // targetLengthM 取模型自身长度，等价于 scale=1（检视页不需要游戏里的等比统一）
   const rig = createCricketRig(tpl, palette, tpl.lengthM);
   scene.remove(root);
-  root = rig.model; // 只取模型本体（含描边壳），不要 badge/接触阴影污染截图
+  // 挂整个 rig.outer 而不是 rig.model：T9 的罐底反光挂在 outer→pitchGroup 上，
+  // 取 model 等于只拿几何、把随身的灯丢掉 —— 于是检视页量出来的腹面亮度
+  // 永远是"没有补光"的旧值，改 cricket.js 的灯参数一个像素都不会变。
+  // 截图不比灯光层级就等于没验，所以这里让检视页的层级与游戏完全一致。
+  root = rig.outer;
+  // 只把 badge（队伍色名牌）与接触阴影摘掉：它们是玩法 UI / 贴地暗块，
+  // 会让"腹面亮度"这类像素指标混进非几何成分。
+  rig.identityRing?.removeFromParent?.();
+  rig.contactShadow?.removeFromParent?.();
   root.position.set(0, 0, 0);
   root.rotation.set(0, 0, 0);
   root.scale.set(1, 1, 1);
@@ -64,7 +83,12 @@ Object.assign(key.shadow.camera, {left:-d, right:d, top:d, bottom:-d, near:0.01,
 scene.add(key);
 const fill = new THREE.DirectionalLight('#8fb6d8', 0.8); fill.position.set(size.x, size.x*0.6, -size.z); scene.add(fill);
 const rim = new THREE.DirectionalLight('#ff9c55', 1.5); rim.position.set(0, size.x*0.3, -size.x*1.5); scene.add(rim);
-scene.add(new THREE.HemisphereLight('#7a90a0','#1a1208', 0.5));
+// 罐底反光（T9）不在这里建：它挂在 rig 自身（cricket.js 的 buildRig），
+// realmat=1 建 rig 时自动继承。别在检视页再补一盏——那会让截图上多一份
+// 游戏里没有的光，"检视页通过"与"游戏里真的亮"变成两件事。
+const hemi = new THREE.HemisphereLight('#7a90a0', '#1a1208', 0.5);
+scene.add(hemi);
+window.__dbg = { scene, root, THREE, hemi, key, fill, rim, size };
 const cam = new THREE.PerspectiveCamera(35, 1, size.length()/1000, size.length()*10);
 const views = {
   iso:   [0.9, 0.55, 1.0],
@@ -134,4 +158,8 @@ renderer.render(scene, cam);
 window.__ready = true;
 window.__size = size.toArray();
 window.__tris = (()=>{let t=0; root.traverse(o=>{if(o.isMesh){const g=o.geometry;t += (g.index?g.index.count:g.attributes.position.count)/3;}}); return t;})();
+// 供检查脚本在同一页面里重渲染（`hide`/`only` 已由 query 参数覆盖）；
+// T9 调研期的 __set / __hide / __dbg 临时句柄已删除 —— 它们让脚本可以直接
+// 改灯改材质，评测出的数值不再对应任何游戏里存在的配置。
+window.__rerender = () => { renderer.render(scene, cam); };
 </script></body></html>
