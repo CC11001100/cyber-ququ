@@ -191,12 +191,22 @@ function tint(baseMat, rule, palette, hasUV = false) {
   mat.color.copy(src).multiplyScalar(rule.shade ?? 1);
   mat.roughness = rule.rough ?? 0.6;
   mat.metalness = rule.metal ?? 0.1;
-  // 凹凸贴图必须配 UV。当前 GLB 只有 COLOR_0/NORMAL/POSITION（gen_cricket.py
-  // 没有 unwrap），挂 bumpMap 会静默失效 —— 有代码没效果。所以按几何实际
-  // 有没有 TEXCOORD_0 决定：一旦以后接上 unwrap，这里自动生效，不用再改。
+  // 凹凸贴图必须配 UV。T10 起 GLB 的 6 类主力部件（body/pronotum/head/neck/
+  // wing_l/wing_r）带 TEXCOORD_0 + TANGENT（gen_cricket.py 里的 unwrap），
+  // 其余部件（腿/触角/尾须/口器）仍然只有 COLOR_0/NORMAL/POSITION。
+  // 所以仍按几何实际有没有 TEXCOORD_0 决定：没 UV 的部件挂 bumpMap 会静默
+  // 失效（有代码没效果），有 UV 的才挂 —— 不写死部件名单，几何一改就自动跟随。
+  //
+  // bumpScale 由 scripts/check-bump.mjs 扫描标定（T7 时期的 0.0009 是"没有 UV
+  // 时随手填的占位值"，实测原值几乎等于没挂：与完全去掉 bump 只差 0.198%
+  // 像素）。0.001 量级在 0.65~0.8m 长的模型上位移不到 1μm，肉眼不可见。
+  // 扫描结果（tiger iso / vent、ironfrost side，与无 bump 对照的像素差）：
+  //   0.01 → 0.81~1.32%，0.03 → 1.70~2.22%，0.06 → 2.33~2.81%，0.12 → 2.83~3.37%
+  // 取 0.03：三款三视角都稳定在 1.7% 以上（断言门槛 1%），而 0.06 以上翅面的
+  // 鳞纹开始在高光里读出"砂纸感"、0.12 时腹节棱线的亮脊被噪声吃掉。
   if (rule.bump && hasUV) {
     mat.bumpMap = surfaceMap(rule.bump);
-    mat.bumpScale = rule.bump === 'wing' ? 0.0007 : 0.0009;
+    mat.bumpScale = rule.bump === 'wing' ? 0.022 : 0.03;
   }
   mat.envMapIntensity = rule.gloss ?? 0.35;
   mat.side = THREE.DoubleSide;

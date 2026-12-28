@@ -294,9 +294,10 @@ scripts/balance.mjs 难度矩阵与三品种两两胜率回归
 scripts/check-mirror.mjs 左右镜像对称几何断言（三款共 54 对）
 scripts/check-abdomen.mjs 腹部体节棱线 + 距刺/跗爪几何断言
 scripts/model-check.mjs  部件间几何体检（脱离/重叠/退化/整体尺度）
-scripts/material-check.mjs 材质差异自检（30 项：品种手感参数、材质共享、COLOR_0 生效）
+scripts/material-check.mjs 材质差异自检（31 项：品种手感参数、材质共享、COLOR_0 生效）
 scripts/check-eye.mjs 复眼可读性（14 项：face 特写眼区 p99 高于周围头壳 20%、高光确实来自角膜）
 scripts/check-abdomen-visibility.mjs 腹侧可读性（17 项：vent 视角腹面非黑占比比基线高 ≥15pp、棱线对比 ≥1.2、腿不跟着亮）
+scripts/check-bump.mjs 表面细节（32 项：主力 6 类带 TEXCOORD_0+TANGENT+COLOR_0、bumpMap 只挂有 UV 的、像素差异 ≥1%、体积 ≤25%）
 scripts/animation-check.mjs 动画/材质自检（17 项，含「改名后静默失去材质」检测）
 scripts/inspect-model.mjs + model-inspector.html  逐视角模型截图（/__insp）
 scripts/render.js  Playwright 截图自检
@@ -305,13 +306,14 @@ scripts/render.js  Playwright 截图自检
 ## 验证
 
 ```bash
-npm test                # 冒烟（23 项）+ 平衡性回归 + 镜像/腹节/几何体检 + 材质差异，任一失败退出码非 0
+npm test                # 冒烟（23 项）+ 平衡性回归 + 镜像/腹节/几何体检 + 材质/复眼/表面细节/腹侧，任一失败退出码非 0
 npm start               # 另开终端
 node scripts/render.js /tmp        # 截图自检：页面无错误、蛐蛐在安全区
 npm run anim                       # 动画/材质自检（17 项）：腿在动、三角步态反相、技能姿态、材质命中
-npm run check:material             # 材质差异自检（30 项，自己起临时服务，不需要 npm start）
+npm run check:material             # 材质差异自检（31 项，自己起临时服务，不需要 npm start）
 npm run check:eye                  # 复眼可读性（14 项，自己起临时服务 + SwiftShader 截图）
-npm run check:abdomen              # 腹侧可读性（17 项，vent 视角腹面/棱线，自己起临时服务）
+npm run check:bump                 # 表面细节（32 项，UV 落盘 / bumpMap 挂载 / 像素可见，自己起临时服务）
+npm run check:abdomen:visibility   # 腹侧可读性（17 项，vent 视角腹面/棱线，自己起临时服务）
 npm run check:snapshot             # 截图回归（需服务端）：与基线逐像素比对，改材质会被抓
 npm run check:snapshot:update      # 确认画面变化符合预期后重建基线（基线入 git）
 node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8 视角模型截图
@@ -320,7 +322,7 @@ node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8
 注意 `npm test` 不需要服务端（每个脚本自己起 in-process app），而 `render.js` / `check:snapshot`
 需要 `npm start` 先跑起来，所以没串进 `npm test`——改模型或改 `cricket.js` 材质之后要单独跑一次。
 
-`npm test` 由七个脚本串联而成，分开也能单独跑：
+`npm test` 由八个脚本串联而成，分开也能单独跑：
 
 | npm 脚本 | 脚本 | 查什么 |
 |---|---|---|
@@ -331,7 +333,8 @@ node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8
 | `npm run modelcheck` | `model-check.mjs --strict` | 部件间几何体检（见下） |
 | `npm run check:material` | `material-check.mjs` | 三款材质族逐项比对设计表 + 材质共享 + COLOR_0 生效（见下） |
 | `npm run check:eye` | `check-eye.mjs` | face 特写眼区 p99 比周围头壳高 ≥20%，且关掉角膜后亮度明显下降（见下） |
-| `npm run check:abdomen` | `check-abdomen-visibility.mjs` | vent 视角腹面非黑占比 ≥ 基线 +15pp、棱线 vs 邻接腹面 p50 ≥1.2、腿 p50 ≤45（见下） |
+| `npm run check:bump` | `check-bump.mjs` | 主力 6 类带 TEXCOORD_0+TANGENT+COLOR_0、bumpMap 只挂有 UV 的部件、带/摘 bump 像素差 ≥1%、体积增长 ≤25%（见下） |
+| `npm run check:abdomen:visibility` | `check-abdomen-visibility.mjs` | vent 视角腹面非黑占比 ≥ 基线 +15pp、棱线 vs 邻接腹面 p50 ≥1.2、腿 p50 ≤45（见下） |
 | `npm run check:snapshot` | `snapshot-check.mjs` | 截图回归：真实材质渲染 vs 基线逐像素比对（需服务端） |
 
 品种列表在 `check-mirror.mjs` / `check-abdomen.mjs` / `smoke.mjs` 里都**从
@@ -365,7 +368,7 @@ node scripts/model-check.mjs /tmp/mut_head_x5.glb   # 参数可直接给 .glb �
 # → ✗ 关节断开 3.97mm：head ↔ neck（阈值 1mm）   退出码 1
 ```
 
-### `scripts/material-check.mjs`：品种材质差异自检（30 项）
+### `scripts/material-check.mjs`：品种材质差异自检（31 项）
 
 截图回归能抓到"画面变了"，但抓不到"**三款是否真的各有差异**"——三款一起被压暗
 （或三款一起走同一档手感参数），截图回归反而可能因为基线同步更新而全绿。这个脚本
@@ -526,6 +529,66 @@ T9 的三处改动：
 - 模型比例合理：体长宽比 2.2~5.0、头宽/胸宽 0.45~0.9、头长/体长 0.12~0.4，
   且头必须与前胸/颈部衔接
 - 三款剪影两两可区分：体长宽比差异 >15%（防止有人把多个变体改成同一个模型）
+
+### `scripts/check-bump.mjs`：表面细节（32 项）
+
+`MATERIAL_RULES` 从 T4 起每个主力族都写着 `bump: 'scale'`（体壳的细鳞纹），
+`tint()` 也老老实实 `mat.bumpMap = surfaceMap(rule.bump)`。**但很长一段时间里它
+等于一行注释**：GLB 的部件没有 `TEXCOORD_0`，Three.js 采样 bumpMap 时用的是全零
+UV —— 整张贴图塌成一个点，`bumpScale` 写多少都一样。代码全在跑、材质检查全绿、
+画面一点变化都没有。
+
+这个检查分三层拦它：
+
+**1) 几何层（直接读 GLB 二进制，不开浏览器）**
+
+`gen_cricket.py` 的 `add()` 对 6 类主力外壳（`_UNWRAP_PARTS =
+{"body","pronotum","head","neck","wing_l","wing_r"}`）在表达式末尾追加
+`unwrap(angle=45, margin=0.01)`。sculta 的 `unwrap` 是纯 Rust LSCM conformal
+展开 + MaxRects atlas 打包，**同时自动发 MikkTSpace `TANGENT`**；它只加属性、
+不改几何，所以摆在管道**末端**（vcolor 之后）不会影响 `COLOR_0`。
+
+| 断言 | 说明 |
+|---|---|
+| 6 类主力部件都带 `TEXCOORD_0 + TANGENT + COLOR_0` | 三个一起验 —— 有 UV 没切线时 Three.js 会退回屏幕导数近似，凹凸方向在曲面拐角处会翻转 |
+| **非**主力部件不该有 `TEXCOORD_0` | 反向断言，防止"顺手全模型 unwrap"（全量实测体积 +111%） |
+| 全部 mesh 都保留 `COLOR_0` | `unwrap` 在 vcolor 之后，属性能共存 |
+| 体积增长 ≤ 25% | T10 前 594/592/598 KiB → 688/677/684 KiB（+15.7%/+14.4%/+14.4%） |
+| 三角面数与 mesh 数不变 | 纯加属性，拓扑不该变（13396 / 13460 / 13460） |
+
+**2) 材质层（走游戏真实路径）**：`loadCricketTemplate + createCricketRig` 重建
+rig，按几何的 `uv` 属性把材质分两桶，**两向断言** —— 有 UV 的必须挂 bumpMap，
+没 UV 的必须不挂。只验"挂了"会漏掉腿/触角上挂死贴图（采样到 UV(0,0)，多花显存零
+效果）。另断言 `bumpScale ≥ 0.005`（T7 的 0.0009 在 65mm 体长上位移不到 1μm）。
+
+**3) 像素层（真的看得见）**：同一机位渲染两次，第二次用 `page.evaluate` 遍历
+render tree 把 `material.bumpMap` 置 null + `needsUpdate`，再 `__rerender()` 重画，
+量差异像素占比。
+
+| 机位 | T7 的 0.0009 | T10 的 0.03 / wing 0.022 |
+|---|---|---|
+| tiger / iso | 0.198% | **2.10%** |
+| tiger / vent | 0.105% | **1.70%** |
+| ironfrost / side | 0.125% | **1.60%** |
+
+门槛 1% 卡在两者之间。实测三款材质分配：每款 **5 个带 UV 的材质挂 bumpMap**
+（body/head/neck/pronotum/wing 五族；wing_l 与 wing_r 共享一个）、**9 个无 UV
+材质正确没挂**。
+
+三条变异验证（改坏 → FAIL → 还原 → 全过）：
+
+1. `bumpScale` 改回 0.0009 → FAIL 6 项（三款 bumpScale 占位 + 三个机位像素差 0.198/0.105/0.125%）。
+2. 把 tiger GLB 换回 T10 前版本（无 UV）→ FAIL 4 项（缺 TEXCOORD_0、无材质挂 bump、两个机位摘不到 bump）。
+3. 全量 unwrap（体积 +111%）→ 被体积与非主力部件反向断言拦住。
+
+顺带修掉一个老问题：`package.json` 里 `check:abdomen` 被定义了两次（后一条覆盖
+前一条），腹节几何检查的 npm 入口实际指向了像素检查。现在拆成
+`check:abdomen` 与 `check:abdomen:visibility`。
+
+**为什么 `pron` 族有 2 个材质实例**：`pronotum` 在 unwrap 名单里（有 UV → 挂
+bumpMap），`clypeus` 不在。共享键本来就有 `uv/nouv` 这一维，所以按族单一维度比对
+会误报。`material-check` 的 #2 现在按 **(族, UV 状态)** 比对，每组仍须恰好 1 个实例。
+
 
 `npm run anim` 专门拦「静默失效」——部件改名后动画找不到目标、或某姿态值恒为 0
 这类不报错但画面是死的问题（曾经真的发生过：六条腿整整几轮都没动过）。它还会检查

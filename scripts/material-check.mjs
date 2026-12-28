@@ -92,12 +92,19 @@ for (const v of VARIANTS) {
       const byFamily = {};
       const uuids = new Set();
       const uuidsByFamily = {};
+      // 按 (族, 有没有 UV) 分组：共享键带 `uv/nouv` 这一维，T10 的 pron 族
+      // （pronotum 有 UV、clypeus 没）会正确地拆成两个实例。
+      const uuidsByFamilyUV = {};
       for (const [name, mesh] of Object.entries(rig.meshes)) {
         const mat = mesh.material;
         if (!mat) continue;
         uuids.add(mat.uuid);
         const fam = famOf(name);
         if (fam) (uuidsByFamily[fam] ??= new Set()).add(mat.uuid);
+        if (fam) {
+          const gk = `${fam}/${mesh.geometry.attributes.uv ? 'uv' : 'nouv'}`;
+          (uuidsByFamilyUV[gk] ??= new Set()).add(mat.uuid);
+        }
         if (!byFamily[fam] && fam) {
           byFamily[fam] = {
             part: name,
@@ -120,6 +127,7 @@ for (const v of VARIANTS) {
         meshCount: Object.keys(rig.meshes).length,
         materialCount: uuids.size,
         instancesByFamily: Object.fromEntries(Object.entries(uuidsByFamily).map(([k, s]) => [k, s.size])),
+        instancesByFamilyGroups: Object.fromEntries(Object.entries(uuidsByFamilyUV).map(([k, s]) => [k, s.size])),
       };
     },
     { vv: v, famParts: FAMILY_PARTS }
@@ -141,21 +149,29 @@ for (const v of VARIANTS) {
   );
 }
 
-// #2 材质确实共享 —— 断言口径是**同族所有部件必须落在同一个材质实例上**，
+// #2 材质确实共享 —— 断言口径是**同族同 UV 状态的部件必须落在同一个材质实例上**，
 // 而不是只看实例总数。只看总数会被两件事骗过：
 //   a) GLB 里同族部件本来就共享同一个 baseMaterial，共享键即使写成
 //      `uuid:${base.uuid}` 结果也仍是按族分组（实测 11 个实例）—— 那不是 bug，
 //      但也不能证明共享键写对了；
 //   b) 半截失效（一部分部件没进共享表）在总数上只表现为 +1，容易被上限吞掉。
 // 所以逐族比对"该族部件集用到的材质 uuid 数 === 1"。
+//
+// ⚠ T10 起要按「族 + 有没有 UV」两个维度比，不能按族一个维度：
+// 共享键里本来就有一维 `uv/nouv`（bumpMap 只能挂在有 TEXCOORD_0 的几何上）。
+// T10 只给主力 6 类 unwrap，于是 **pron 族被正确地拆成两个实例** ——
+// pronotum（没剥后缀的完整名）在 unwrap 名单里，clypeus 不在。
+// 按族单一维度比会把它误报成"共享键被拆开"。按 (族, uv) 分组后，
+// 每组仍必须恰好 1 个实例；偷懒写 `uuid:` 式的共享键依然会被抓
+// （那样同族同 UV 状态的多个部件也会各建一份）。
 for (const v of VARIANTS) {
   const d = perVariant[v];
-  const split = Object.entries(d.instancesByFamily)
+  const split = Object.entries(d.instancesByFamilyGroups)
     .filter(([, n]) => n !== 1)
-    .map(([fam, n]) => `${fam}=${n} 个实例`);
+    .map(([key, n]) => `${key}=${n} 个实例`);
   record(
-    `${v}：材质按族共享（同族部件共用一个实例）`,
-    split.length === 0 && d.materialCount <= Object.keys(FAMILY_PARTS).length,
+    `${v}：材质按族共享（同族同 UV 状态共用一个实例）`,
+    split.length === 0 && d.materialCount <= Object.keys(FAMILY_PARTS).length + 1,
     `${d.materialCount} 个材质实例 / ${d.meshCount} 个部件；${split.length ? '被拆开：' + split.join('，') : '各 1 个'}`
   );
 }

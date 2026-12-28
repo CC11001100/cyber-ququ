@@ -968,6 +968,12 @@ for _pos in ("fore", "mid", "hind"):
     _VCOLOR_ROLE[f"spur_{_pos}_l"] = "leg"
     _VCOLOR_ROLE[f"spur_{_pos}_r"] = "leg"
 
+# T10：只为「主力外壳」部件做 LSCM UV unwrap（同时自动发 MikkTSpace TANGENT）。
+# 不做的部件：腿/触角/尾须/口器这些细长附肢 —— 它们的 UV 在屏幕上只有几像素宽，
+# 贴图细节读不出来，unwrap 却同样要涨顶点数与索引；全量 unwrap 实测体积 +111%，
+# 远超 25% 预算。这里只挑占屏幕面积最大的 6 类。
+_UNWRAP_PARTS = {"body", "pronotum", "head", "neck", "wing_l", "wing_r"}
+
 def vcolor_for(name):
     role = _VCOLOR_ROLE.get(name)
     if role is None:
@@ -979,7 +985,12 @@ def vcolor_for(name):
 parts = []
 # body 已在 X 轴；其余的 loft/sweep 都按世界坐标直接构建
 def add(name, expr):
-    parts.append((name, expr + vcolor_for(name)))
+    tail = vcolor_for(name)
+    if name in _UNWRAP_PARTS:
+        # 顺序：先 vcolor 烘焙（COLOR_0 按几何位置算），再 unwrap（加 TEXCOORD_0/TANGENT）。
+        # unwrap 只加属性、不改几何，放最后不影响顶点色。
+        tail += " | unwrap(angle=45, margin=0.01)"
+    parts.append((name, expr + tail))
 
 add("body", body)
 for _nm, _expr in abd_rings:
