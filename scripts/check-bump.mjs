@@ -42,7 +42,16 @@ const VARIANTS = ['tiger', 'assassin', 'ironfrost'];
 // 主力外壳：屏幕面积最大、unwrap 收益最高的 6 类。与 gen_cricket.py 的
 // _UNWRAP_PARTS 必须一致 —— 不一致说明"生成器以为 unwrap 了、检查以为没查"，
 // 这条断言就是两边的对账。
-const MAIN_PARTS = ['body', 'pronotum', 'head', 'neck', 'wing_l', 'wing_r'];
+// T11 追加角突 4 段（horn_l/r_base + horn_l/r_tip）：贴在额冠最高处的甲质块，
+// 正对摄像机、大到能看出平直感。但**只有 ironfrost 有** —— 无条件列进去会让
+// tiger/assassin 报"契约部件不存在"，所以按品种门控。
+const MAIN_PARTS_BASE = ['body', 'pronotum', 'head', 'neck', 'wing_l', 'wing_r'];
+const MAIN_PARTS_BY_VARIANT = {
+  tiger: MAIN_PARTS_BASE,
+  assassin: MAIN_PARTS_BASE,
+  ironfrost: [...MAIN_PARTS_BASE, 'horn_l_base', 'horn_l_tip', 'horn_r_base', 'horn_r_tip'],
+};
+const MAIN_PARTS = MAIN_PARTS_BASE; // 兼容旧引用（主检查用 MAIN_PARTS_BY_VARIANT[v]）
 // 验收标准写的体积预算。
 const MAX_SIZE_GROW = 0.25;
 // 5μm：0.0009 那种占位值在 65mm 模型上位移不到 1μm，0.005 是"肉眼看不出但也
@@ -61,10 +70,15 @@ const OUT_DIR = path.join(os.tmpdir(), 'ququ-bump');
 // 字节数用 `git show HEAD:assets/models/cricket_<v>.glb | wc -c` 取；
 // 三角面与 mesh 数用解析 GLB JSON accessor.count 得到。unwrap 只加属性、
 // 不改拓扑，所以这两项必须一模一样。
+//
+// ⚠ ironfrost 的 tris/meshes 是**T11 之后**的数：角突是有意的几何新增
+// （4 段 × 56 三角面 = +224、4 个 mesh），不是 unwrap 引起的拓扑漂移。
+// 字节上限仍按 T10 前 611828B 算 —— 角突带来的体积增长要一起被 25% 预算覆盖，
+// 不能借「新几何」把预算单独放宽。
 const BASE = {
   tiger:     { bytes: 608884, tris: 13396, meshes: 128 },
   assassin:  { bytes: 605860, tris: 13460, meshes: 130 },
-  ironfrost: { bytes: 611828, tris: 13460, meshes: 130 },
+  ironfrost: { bytes: 611828, tris: 13684, meshes: 134 },
 };
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -104,21 +118,22 @@ for (const v of VARIANTS) {
       tris += p.indices != null ? acc[p.indices].count / 3 : acc[p.attributes.POSITION].count / 3;
     }
   }
-  const missing = MAIN_PARTS.filter((n) => {
+  const mainParts = MAIN_PARTS_BY_VARIANT[v];
+  const missing = mainParts.filter((n) => {
     const a = attrs[n] || [];
     return !a.includes('TEXCOORD_0') || !a.includes('TANGENT') || !a.includes('COLOR_0');
   });
   if (missing.length) bad(`${v}：主力部件缺 TEXCOORD_0/TANGENT/COLOR_0：${missing.join(',')}`);
-  else ok(`${v}：6 类主力部件都带 TEXCOORD_0 + TANGENT + COLOR_0`);
+  else ok(`${v}：${mainParts.length} 类主力部件都带 TEXCOORD_0 + TANGENT + COLOR_0`);
 
-  // 反向：不在这 6 类里的部件**不该**有 TEXCOORD_0（全量 unwrap 实测体积
+  // 反向：不在名单里的部件**不该**有 TEXCOORD_0（全量 unwrap 实测体积
   // +111%，远超 25% 预算）。这条防止"顺手把全模型 unwrap 了"被上面那三条
-  // 正面断言漏过去 —— 正面断言只看 6 类，多了它也不报。
+  // 正面断言漏过去 —— 正面断言只看名单，多了它也不报。
   const extraUV = Object.keys(attrs)
-    .filter((n) => !MAIN_PARTS.includes(n) && attrs[n].includes('TEXCOORD_0'))
+    .filter((n) => !mainParts.includes(n) && attrs[n].includes('TEXCOORD_0'))
     .map((n) => n);
   if (extraUV.length) bad(`${v}：${extraUV.length} 个非主力部件也被 unwrap（体积预算会爆）：${extraUV.slice(0, 4).join(',')}…`);
-  else ok(`${v}：没有多余部件被 unwrap（只 unwrap 了 ${MAIN_PARTS.length} 类）`);
+  else ok(`${v}：没有多余部件被 unwrap（只 unwrap 了 ${mainParts.length} 类）`);
 
   const noColor = Object.keys(attrs).filter((n) => !attrs[n].includes('COLOR_0'));
   if (noColor.length) bad(`${v}：${noColor.length} 个部件丢了 COLOR_0（${noColor.slice(0, 3).join(',')}…）`);
@@ -128,9 +143,12 @@ for (const v of VARIANTS) {
   if (grow > MAX_SIZE_GROW) bad(`${v}：体积 ${buf.length}B 增长 ${(grow * 100).toFixed(2)}%（上限 ${MAX_SIZE_GROW * 100}%）`);
   else ok(`${v}：体积 ${(buf.length / 1024).toFixed(1)}KiB，比 T10 前 ${(BASE[v].bytes / 1024).toFixed(1)}KiB 增长 ${(grow * 100).toFixed(2)}%（≤25%）`);
 
-  if (tris !== BASE[v].tris) bad(`${v}：三角面 ${tris} ≠ T10 前 ${BASE[v].tris}（unwrap 只加属性，拓扑不该变）`);
+  // 三角面/mesh 数的对账口径：T11 起 ironfrost 多了角突 4 段（有意的几何新增），
+  // 所以「和 T10 前一致」对 tiger/assassin 成立，对 ironfrost 则是「与含角突的
+  // 新基线一致」。真正的意图不变：**unwrap 本身不许改拓扑**，新几何必须显式登记。
+  if (tris !== BASE[v].tris) bad(`${v}：三角面 ${tris} ≠ 基线 ${BASE[v].tris}（unwrap 只加属性，拓扑不该变）`);
   else if ((json.meshes || []).length !== BASE[v].meshes) bad(`${v}：mesh 数 ${(json.meshes || []).length} ≠ ${BASE[v].meshes}`);
-  else ok(`${v}：三角面 ${tris}、mesh ${BASE[v].meshes} 与 T10 前一致（纯加属性）`);
+  else ok(`${v}：三角面 ${tris}、mesh ${BASE[v].meshes} 与基线一致（unwrap 没改拓扑）`);
 }
 
 // ---------- B/C) 材质层与像素层：走真实游戏渲染路径 ----------

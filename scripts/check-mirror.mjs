@@ -24,7 +24,9 @@ for (let i = 0; i < argv.length; i++) {
   if (argv[i] === '--tol') { tol = parseFloat(argv[++i]); continue; }
   pats.push(new RegExp(argv[i]));
 }
-const defaultPats = [/^(tspur|claw)_/, /^eye_/, /^spur_hind_/, /^antbase_/];
+// T11 追加 horn_：一对甲质角突是逐段乘 side 拼出来的（根部/外张/后倒三个
+// 偏移都带 side），漏翻任一项就会左右歪 —— 属于最容易歪的部件类型。
+const defaultPats = [/^(tspur|claw)_/, /^eye_/, /^spur_hind_/, /^antbase_/, /^horn_/];
 const usePats = pats.length ? pats : defaultPats;
 
 // 品种列表从 assets/models 目录自动发现：新增品种不应需要手改这个文件。

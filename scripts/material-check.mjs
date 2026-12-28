@@ -44,6 +44,16 @@ const FAMILY_PARTS = {
   cornea: ['cornea_l', 'cornea_r'],
 };
 
+// T11 甲质角突：**品种专属族**，只有铁甲霜虬有这 4 个部件。
+// 不能直接往 FAMILY_PARTS 里塞 —— #1 断言要求「每个品种每个族都命中」，
+// 塞进去之后 tiger/assassin 会因为「查不到 horn」而误报缺族。所以族表按
+// 品种分层：基础表给全品种，专属族按品种追加。
+const FAMILY_PARTS_BY_VARIANT = {};
+for (const v of VARIANTS) FAMILY_PARTS_BY_VARIANT[v] = { ...FAMILY_PARTS };
+// 角突基/梢两段同材质同 UV，落在一个实例；四个部件逐个列全，
+// 这样「某一段没进共享表」也能被抓到（只列一个会被共享键的半截失效骗过）。
+FAMILY_PARTS_BY_VARIANT.ironfrost.horn = ['horn_l_base', 'horn_l_tip', 'horn_r_base', 'horn_r_tip'];
+
 const results = [];
 const record = (name, ok, detail) => {
   results.push({ name, ok, detail });
@@ -130,20 +140,26 @@ for (const v of VARIANTS) {
         instancesByFamilyGroups: Object.fromEntries(Object.entries(uuidsByFamilyUV).map(([k, s]) => [k, s.size])),
       };
     },
-    { vv: v, famParts: FAMILY_PARTS }
+    { vv: v, famParts: FAMILY_PARTS_BY_VARIANT[v] }
   );
   perVariant[v] = data;
   console.log(`[${v}] 材质 ${data.materialCount} 个 / ${data.meshCount} 部件`);
 }
 
+// 每个品种的族表 = 基础族 + 专属族（ironfrost 独有 horn）。断言文案里的族数
+// 跟着表走，不要硬编码 —— T7 时写死「11 个」，加 horn 后漏改就会在文案上
+// 骗自己（数字对不上时人反而会去怀疑断言本身）。
+const famPartsOf = (v) => FAMILY_PARTS_BY_VARIANT[v];
+
 // #1 逐族都能取到，且样本部件**全都在** rig 里（族表里写错名字会悄悄
 // 变成"少查一个部件"，比缺族更难发现）
 for (const v of VARIANTS) {
   const d = perVariant[v];
-  const missing = Object.keys(FAMILY_PARTS).filter((f) => !d.family[f]);
+  const table = famPartsOf(v);
+  const missing = Object.keys(table).filter((f) => !d.family[f]);
   const emptyFam = Object.entries(d.instancesByFamily).filter(([, n]) => n === 0).map(([f]) => f);
   record(
-    `${v}：11 个材质族全部命中`,
+    `${v}：${Object.keys(table).length} 个材质族全部命中`,
     missing.length === 0 && emptyFam.length === 0,
     missing.length || emptyFam.length ? `缺 ${[...missing, ...emptyFam].join(',')}` : 'ok'
   );
@@ -166,12 +182,13 @@ for (const v of VARIANTS) {
 // （那样同族同 UV 状态的多个部件也会各建一份）。
 for (const v of VARIANTS) {
   const d = perVariant[v];
+  const table = famPartsOf(v);
   const split = Object.entries(d.instancesByFamilyGroups)
     .filter(([, n]) => n !== 1)
     .map(([key, n]) => `${key}=${n} 个实例`);
   record(
     `${v}：材质按族共享（同族同 UV 状态共用一个实例）`,
-    split.length === 0 && d.materialCount <= Object.keys(FAMILY_PARTS).length + 1,
+    split.length === 0 && d.materialCount <= Object.keys(table).length + 1,
     `${d.materialCount} 个材质实例 / ${d.meshCount} 个部件；${split.length ? '被拆开：' + split.join('，') : '各 1 个'}`
   );
 }
@@ -200,10 +217,14 @@ for (const v of VARIANTS) {
 // body/wing/eye 三种），腿会拿到 body 的 rough，三款腿仍"有差异"（因为
 // assassin 的 body 覆盖和 tiger 不同），但差异是错的。T7 第一版就是这么漏的，
 // 变异验证跑出"19 项全过"。所以这里逐族比对期望值，错一位就 FAIL。
-const RADIUS_FAMILIES = ['body', 'wing', 'leg', 'pron', 'head', 'spine', 'ridge', 'antenna', 'cerci', 'rim', 'tooth', 'cornea'];
+// T11 起 horn 是**品种专属族**（只有 ironfrost 有），期望的品种数按族表里
+// 真的声明了该族的品种来算 —— 否则 tiger/assassin 的 `!actual → continue`
+// 会让 got.length 永远少 2，断言写死 3 就会误报。
+const RADIUS_FAMILIES = ['body', 'wing', 'leg', 'pron', 'head', 'spine', 'ridge', 'antenna', 'cerci', 'rim', 'tooth', 'cornea', 'horn'];
 for (const fam of RADIUS_FAMILIES) {
   const bad = [];
   const got = [];
+  const declared = VARIANTS.filter((v) => famPartsOf(v)[fam]);
   for (const v of VARIANTS) {
     const base = MAT_RULES_BASE[fam];
     const expected = { ...base, ...(VAR_RULES[v]?.['_' + fam] ?? {}) };
@@ -216,8 +237,8 @@ for (const fam of RADIUS_FAMILIES) {
     }
   }
   record(
-    `族 ${fam}：三款手感参数与设计表逐项一致`,
-    got.length === VARIANTS.length && bad.length === 0,
+    `族 ${fam}：${declared.length === VARIANTS.length ? '三款' : declared.join('+')}手感参数与设计表逐项一致`,
+    got.length === declared.length && bad.length === 0,
     bad.length ? bad.join('；') : got.join(' ')
   );
 }

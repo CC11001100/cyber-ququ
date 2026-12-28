@@ -77,6 +77,20 @@ for (const pos of ['fore', 'mid', 'hind']) {
 // 躯干 ↔ 尾须：尾须从腹末伸出，单独用较大容差（见 cerciGapMm）
 const CERCI_PAIRS = [['body', 'cer_l_0'], ['body', 'cer_r_0']];
 
+// ── 品种专属关节（可选契约）──
+// T11 甲质角突只有 ironfrost 有，所以不能进 JOINT_PAIRS：那会让 tiger/assassin
+// 因为「契约部件不存在」直接 FAIL。这里的语义是**条件契约**，按「侧」整组判：
+//   · 该侧部件一个都没有 → 这个品种不带该特征，跳过（「该不该有」由
+//     check-species-trait 的 #1 负责，这里只管几何有没有毛病）；
+//   · 该侧**部分**存在（假想中的半截生成）→ FAIL，比"没有"更糟；
+//   · 该侧完整 → 逐段查 anchor↔base、base↔tip 的间隙。
+// 把两侧都列出来而不是只写 anchor↔base：漏生成一侧的空数组是 `[]`，
+// 若只看 anchor 那对，`head` 永远存在，半截判定永远不会触发。
+const FEATURE_JOINTS = [
+  // 角突：每侧 base→tip 一串，根部接 head
+  { anchor: 'head', sides: { l: ['horn_l_base', 'horn_l_tip'], r: ['horn_r_base', 'horn_r_tip'] } },
+];
+
 const all = fs
   .readdirSync(MODELS_DIR)
   .filter((f) => /^cricket_[a-z0-9_-]+\.glb$/.test(f))
@@ -201,6 +215,7 @@ for (const { label: sp, file } of targets) {
   for (const n of gltf.nodes) if (n.name && n.mesh !== undefined) sampling(n);
 
   const report = [];
+  const notes = [];
   const fail = (msg) => { report.push(`✗ ${msg}`); anyFail = true; };
 
   // ---- 1) 退化 ----
@@ -228,6 +243,33 @@ for (const { label: sp, file } of targets) {
     if (gapMm > cerciGapMm) fail(`尾须脱离 ${gapMm.toFixed(2)}mm：${a} ↔ ${b}（阈值 ${cerciGapMm}mm）`);
     if (gapMm > worstJoint.mm) worstJoint = { mm: gapMm, pair: `${a}↔${b}（尾须族）`, missing: worstJoint.missing };
   }
+
+  // ---- 2b) 品种专属关节（条件契约）----
+  // 按「侧」整组判：该侧一个都没有 = 这个品种不带该特征，合法跳过；
+  // 该侧部分存在 = 半截生成（只漏了一条角突），FAIL；完整则逐段查间隙。
+  let featureSides = 0;
+  for (const f of FEATURE_JOINTS) {
+    for (const [side, list] of Object.entries(f.sides)) {
+      const present = list.filter((n) => bounds[n]);
+      if (present.length === 0) continue; // 该侧没有这条特征
+      featureSides++;
+      if (present.length !== list.length) {
+        const miss = list.filter((n) => !bounds[n]);
+        fail(`专属部件 ${side} 侧只生成了一部分：缺 ${miss.join(',')}（同侧其余 ${present.join(',')} 存在）`);
+        continue;
+      }
+      // 根部接 anchor + 同侧相邻段依次相接
+      const chain = [[f.anchor, list[0]]];
+      for (let i = 1; i < list.length; i++) chain.push([list[i - 1], list[i]]);
+      for (const [a, b] of chain) {
+        if (!bounds[a] || !bounds[b]) { fail(`专属关节缺端：${a} ↔ ${b}`); continue; }
+        const gapMm = Math.min(boxDist(bounds[a], bounds[b]) * 1000, 9999);
+        if (gapMm > jointGapMm) fail(`专属关节断开 ${gapMm.toFixed(2)}mm：${a} ↔ ${b}（阈值 ${jointGapMm}mm）`);
+        if (gapMm > worstJoint.mm) worstJoint = { mm: gapMm, pair: `${a}↔${b}（专属）`, missing: worstJoint.missing };
+      }
+    }
+  }
+  if (featureSides) notes.push(`品种专属关节 ${featureSides} 侧 / ${FEATURE_JOINTS.length} 条特征`);
 
   // ---- 3) 重叠（顶点落进对方收缩盒）----
   // 快筛：包围盒交叠体积占较小者 >40% 才做点云判定
@@ -267,6 +309,7 @@ for (const { label: sp, file } of targets) {
   console.log(`  最严重重叠 ${(worstFrac * 100).toFixed(1)}%（${worstPair || '无'}，阈值 ${(buriedFrac * 100).toFixed(0)}%）`);
   console.log(`  退化部件 ${degenerate.length}`);
   for (const r of report) console.log(`  ${r}`);
+  for (const n of notes) console.log(`  · ${n}`);
 }
 
 console.log(anyFail ? '\n模型几何检查有失败项。' : `\n模型几何检查通过（${targets.length} 款）。`);

@@ -60,6 +60,13 @@ export const MATERIAL_RULES = {
   // 验收线是 1.20，取 1.40 让三款都留有余量。再往上（1.65）只会让壳接近
   // 纯白壳、丢掉"玻璃"的读法。
   cornea:   { role: 'eye',    isCornea: true, shade: 1.40, rough: 0.08, metal: 0.18, gloss: 1.0 },
+  // 甲质角突（T11，仅铁甲霜虬）：额冠上一对硬壳挑角。半透明/近黑的眼材质
+  // 不适用 —— 角突要读成「甲」，最亮的位置就该在头顶。shade 1.10 略高于体色
+  // 一档（甲面反光比软体壳强），rough 0.34 让高光沿弧线拉成一道而不是散开。
+  // metal 只给 0.16：场景没有 envMap（见下方品种覆盖的警告），再高会抽干
+  // diffuse 变黑。bump 'scale' 配 unwrap：角突在 face 视角占 1500+ 像素，
+  // 没有表面起伏会读成一根光滑塑料棒。
+  horn:     { role: 'body',   shade: 1.10, rough: 0.34, metal: 0.16, bump: 'scale' },
 };
 
 // ---- 品种专属覆盖：三款在游戏光源下必须能一眼区分 ----
@@ -151,6 +158,12 @@ export function ruleFor(partName, variant) {
   if (/^eye_rim_/.test(n)) return resolve(MATERIAL_RULES.rim, 'rim');
   // 单眼：三颗小珠，与复眼同材质
   if (/^ocellus/.test(n)) return resolve(MATERIAL_RULES.eye, 'eye');
+  // T11 甲质角突（horn_l_base/horn_l_tip/horn_r_base/horn_r_tip，仅铁甲霜虬）。
+  // **必须显式分支**：下面最后一行 fallback 会剥 `_l$|_r$`，`horn_l_base` 剥不掉
+  // 后缀、`horn_l_tip` 也剥不掉，于是 base 会变成 `horn_l_base` 查不到 → 静默落回
+  // body 族（甲面高光变成软体壳手感，角突与头壳同材质、整只脑袋糊成一块）。
+  // 这里在原始名 `n` 上匹配，先于末尾的别名剥后缀逻辑生效。
+  if (/^horn_/.test(n)) return resolve(MATERIAL_RULES.horn, 'horn');
   // T8 角膜（cornea_l/cornea_r）**不需要**单独分支：剥掉 _l/_r 后 base 就是
   // 'cornea'，末尾的 `MATERIAL_RULES[base]` 直接命中角膜规则，family 也传
   // 'cornea'（品种覆盖按它查）。曾经加过一条 `^cornea_(l|r)$` 的显式分支，

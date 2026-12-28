@@ -6,7 +6,7 @@
 - **3D 场景**：Three.js 实时渲染。三个品种各自有**独立几何**的蛐蛐模型，由
   [sculta](https://github.com/wrong-nebula/sculta) 参数脚本生成
   （`assets/model-src/gen_cricket.py tiger|assassin|ironfrost` →
-  `assets/models/cricket_<variant>.glb`）：**每个 151 个部件、约 11.4k 三角面**，包含分段腹部（loft 椭球
+  `assets/models/cricket_<variant>.glb`）：**tiger/assassin 各 153 个部件、ironfrost 157 个（多一对甲质角突），约 11.4~13.7k 三角面**，包含分段腹部（loft 椭球
   截面 + 腹节棱线）、前胸背板、复眼/单眼、唇基与上颚、口须、触角（贝塞尔路径扫掠）、
   两片贴合腹部的翅盖（叶片截面，可绕翅根开合）、三对分节足（基节→股节→膝球→胫节→
   踝→跗节，后足带距刺与跗爪）与尾部双尾须。罐壁、砂地、土丘与表面纹理全部由代码/Canvas
@@ -291,10 +291,11 @@ assets/model-src/ 蛐蛐模型生成器（Python → Sculta-Pipe）
 assets/models/    sculta 编译出的三个品种 GLB（cricket_tiger / cricket_assassin / cricket_ironfrost）
 scripts/smoke.mjs 端到端 API 冒烟（23 项）
 scripts/balance.mjs 难度矩阵与三品种两两胜率回归
-scripts/check-mirror.mjs 左右镜像对称几何断言（三款共 54 对）
+scripts/check-mirror.mjs 左右镜像对称几何断言（三款共 56 对）
 scripts/check-abdomen.mjs 腹部体节棱线 + 距刺/跗爪几何断言
 scripts/model-check.mjs  部件间几何体检（脱离/重叠/退化/整体尺度）
-scripts/material-check.mjs 材质差异自检（31 项：品种手感参数、材质共享、COLOR_0 生效）
+scripts/material-check.mjs 材质差异自检（32 项：品种手感参数、材质共享、COLOR_0 生效）
+scripts/check-species-trait.mjs 品种专属特征（15 项：该有的有/不该有的没有、剪影抬升、根部贴合、注释-实现一致）
 scripts/check-eye.mjs 复眼可读性（14 项：face 特写眼区 p99 高于周围头壳 20%、高光确实来自角膜）
 scripts/check-abdomen-visibility.mjs 腹侧可读性（17 项：vent 视角腹面非黑占比比基线高 ≥15pp、棱线对比 ≥1.2、腿不跟着亮）
 scripts/check-bump.mjs 表面细节（32 项：主力 6 类带 TEXCOORD_0+TANGENT+COLOR_0、bumpMap 只挂有 UV 的、像素差异 ≥1%、体积 ≤25%）
@@ -306,11 +307,11 @@ scripts/render.js  Playwright 截图自检
 ## 验证
 
 ```bash
-npm test                # 冒烟（23 项）+ 平衡性回归 + 镜像/腹节/几何体检 + 材质/复眼/表面细节/腹侧，任一失败退出码非 0
+npm test                # 冒烟（23 项）+ 平衡性回归 + 镜像/腹节/几何体检 + 品种特征/材质/复眼/表面细节/腹侧，任一失败退出码非 0
 npm start               # 另开终端
 node scripts/render.js /tmp        # 截图自检：页面无错误、蛐蛐在安全区
 npm run anim                       # 动画/材质自检（17 项）：腿在动、三角步态反相、技能姿态、材质命中
-npm run check:material             # 材质差异自检（31 项，自己起临时服务，不需要 npm start）
+npm run check:material             # 材质差异自检（32 项，自己起临时服务，不需要 npm start）
 npm run check:eye                  # 复眼可读性（14 项，自己起临时服务 + SwiftShader 截图）
 npm run check:bump                 # 表面细节（32 项，UV 落盘 / bumpMap 挂载 / 像素可见，自己起临时服务）
 npm run check:abdomen:visibility   # 腹侧可读性（17 项，vent 视角腹面/棱线，自己起临时服务）
@@ -322,15 +323,16 @@ node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8
 注意 `npm test` 不需要服务端（每个脚本自己起 in-process app），而 `render.js` / `check:snapshot`
 需要 `npm start` 先跑起来，所以没串进 `npm test`——改模型或改 `cricket.js` 材质之后要单独跑一次。
 
-`npm test` 由八个脚本串联而成，分开也能单独跑：
+`npm test` 由九个脚本串联而成，分开也能单独跑：
 
 | npm 脚本 | 脚本 | 查什么 |
 |---|---|---|
 | `npm run smoke` | `smoke.mjs` | HTTP/WS 端到端（23 项），含三款模型可路由、剪影两两可区分 |
 | `npm run balance` | `balance.mjs` | 三档难度矩阵严格有序 + 三品种两两镜像胜率 35%~65% |
-| `npm run check:mirror` | `check-mirror.mjs` | 左右同名部件镜像位置对称（三款 54 对，容差 0.001m） |
+| `npm run check:mirror` | `check-mirror.mjs` | 左右同名部件镜像位置对称（三款 56 对，含角突，容差 0.001m） |
 | `npm run check:abdomen` | `check-abdomen.mjs` | 腹节棱线数量/等距/贴腹、距刺与跗爪贴住跗节 |
-| `npm run modelcheck` | `model-check.mjs --strict` | 部件间几何体检（见下） |
+| `npm run modelcheck` | `model-check.mjs --strict` | 部件间几何体检（见下，含品种专属关节的条件契约） |
+| `npm run check:species-trait` | `check-species-trait.mjs` | 品种专属特征：该品种有/其余品种没有、剪影抬升 ≥8%、根部插壳不开裂、注释承诺的段真的产出部件 |
 | `npm run check:material` | `material-check.mjs` | 三款材质族逐项比对设计表 + 材质共享 + COLOR_0 生效（见下） |
 | `npm run check:eye` | `check-eye.mjs` | face 特写眼区 p99 比周围头壳高 ≥20%，且关掉角膜后亮度明显下降（见下） |
 | `npm run check:bump` | `check-bump.mjs` | 主力 6 类带 TEXCOORD_0+TANGENT+COLOR_0、bumpMap 只挂有 UV 的部件、带/摘 bump 像素差 ≥1%、体积增长 ≤25%（见下） |
@@ -357,7 +359,7 @@ node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8
 - **整体尺度**：整只虫子 X 跨越（含触角/尾须）需在 45~100mm。
 
 三个品种实测：tiger 153 部件 / 13396 三角面 / 65.2mm，assassin 153 / 13460 / 79.9mm，
-ironfrost 153 / 13460 / 59.8mm；最紧关节间隙 0.85~3.15mm，最严重重叠 0%，退化 0。
+ironfrost 157 / 13684 / 59.8mm；最紧关节间隙 0.85~3.15mm，最严重重叠 0%，退化 0。
 
 **变异验证**（证明它真会报错，而不是永远绿）：把 `gen_cricket.py` 里 head 站表的 X
 全部 `+5.0`，重新生成 tiger，再用同一检查器跑：
@@ -368,7 +370,7 @@ node scripts/model-check.mjs /tmp/mut_head_x5.glb   # 参数可直接给 .glb �
 # → ✗ 关节断开 3.97mm：head ↔ neck（阈值 1mm）   退出码 1
 ```
 
-### `scripts/material-check.mjs`：品种材质差异自检（31 项）
+### `scripts/material-check.mjs`：品种材质差异自检（32 项）
 
 截图回归能抓到"画面变了"，但抓不到"**三款是否真的各有差异**"——三款一起被压暗
 （或三款一起走同一档手感参数），截图回归反而可能因为基线同步更新而全绿。这个脚本
@@ -378,7 +380,7 @@ node scripts/model-check.mjs /tmp/mut_head_x5.glb   # 参数可直接给 .glb �
 | 断言 | 拦什么 |
 |---|---|
 | 三款各 12 个材质族全部命中 | `ruleFor` 的正则/别名漏了某族 → 静默 fallback 成体色 |
-| 同族部件共用一个材质实例（12 个实例 / 153 部件） | 共享键混进部件名/基材名/uuid → 参数相同的部件被拆成多个实例 |
+| 同族部件共用一个材质实例（14~15 个实例 / 153~157 部件，角突是铁甲独有族） | 共享键混进部件名/基材名/uuid → 参数相同的部件被拆成多个实例 |
 | 11 族开 `vertexColors` 且有 `color` 几何属性，eye 关 1 个（cornea 虽属 eye 语义但必须开） | `tint()` 没把 COLOR_0 接上（"GLB 里有 COLOR_0"其实白做） |
 | 11 个族的 rough/metal **逐项精确等于** `MATERIAL_RULES` 叠加 `VARIANT_RULES` | 品种覆盖查错键（曾按 `rule.role` 查，role 只有 3 种 → 腿/尾须差异被吃掉） |
 | leg / spine 的取值不等于 body 那档 | 上面那条的专门守卫（按 role 查时两者会全等于 body） |
@@ -554,7 +556,7 @@ UV —— 整张贴图塌成一个点，`bumpScale` 写多少都一样。代码�
 | **非**主力部件不该有 `TEXCOORD_0` | 反向断言，防止"顺手全模型 unwrap"（全量实测体积 +111%） |
 | 全部 mesh 都保留 `COLOR_0` | `unwrap` 在 vcolor 之后，属性能共存 |
 | 体积增长 ≤ 25% | T10 前 594/592/598 KiB → 688/677/684 KiB（+15.7%/+14.4%/+14.4%） |
-| 三角面数与 mesh 数不变 | 纯加属性，拓扑不该变（13396 / 13460 / 13460） |
+| 三角面数与 mesh 数与基线一致 | 纯加属性，拓扑不该变（13396 / 13460 / 13684；ironfrost 的 +224 三角面是 T11 角突的有意新增） |
 
 **2) 材质层（走游戏真实路径）**：`loadCricketTemplate + createCricketRig` 重建
 rig，按几何的 `uv` 属性把材质分两桶，**两向断言** —— 有 UV 的必须挂 bumpMap，
@@ -604,6 +606,64 @@ bumpMap），`clypeus` 不在。共享键本来就有 `uv/nouv` 这一维，所�
 
 表中是「行方对列方」的胜率。三品种两两镜像交换（normal 难度）实测 tiger↔assassin 53%、
 tiger↔ironfrost 50%、assassin↔ironfrost 55%，均在 35%~65%。
+
+### `scripts/check-species-trait.mjs`：品种专属特征（15 项）
+
+前面所有的检查都只查「**有的**部件对不对」，没有一个查「**该有的**部件有没有」。
+于是 `gen_cricket.py` 里「头顶前部有一对甲质角突（见 `armor_horn` 段）」这句注释
+带着品种参数表整整几轮，而 `armor_horn` 只在注释里命中过一次 —— 几何体检、材质表
+比对、截图回归全部通过，因为**铁甲霜虬最该有的品种特征根本不存在**。这个脚本把
+「品种专属特征」从注释承诺变成磁盘断言，分四层：
+
+| 断言 | 拦的问题 |
+|---|---|
+| #1 该品种有这 4 个部件、**其余品种没有** | 品种专属 `_ONLY` 门控失效（串成三款都有，或谁都没有） |
+| #2 角突把**自身头壳**抬高 ≥ 2.5% span，且是整模最高点 | 角突做太短（数值上存在、剪影上读不出来）；或被自家触角淹没 |
+| #2b ironfrost 头顶比 tiger / assassin 的**头壳顶**高 ≥ 8% | 三款剪影几乎同构 —— 品种差异读不出来 |
+| #3 根部顶点离头壳表面 ≤ 0.5mm，且 ≥10% 顶点真的在壳内 | 角突「粘上去」而不是「长出来」，正面能看到一条缝 |
+| #4 注释引用的段在源码里存在、`_ONLY` 与特征表一致、段内真有部件构造 | **注释承诺了、代码没实现**（这次的病根） |
+
+几个不显然的口径决定：
+
+- **「头壳顶」只取 `head + clypeus`**，不含复眼/单眼/角膜/口器。单眼是一对半径
+  0.21mm 的小珠，实测 tiger 的 `ocellus_l/r` 顶点到 9.56mm，而头壳 mesh 本身只有
+  8.17mm —— 把它们算进基准，tiger 的「头壳顶」会被小珠凭空抬高 1.4mm，ironfrost
+  的 10.31mm 就只剩 +7.8%。那测量的不是「角突不够高」，而是「基准量错了」。
+  像素剪影实测用的正是头壳口径（`only=^(head|horn_.*|clypeus)$`），两者对齐。
+- **根部不读包围盒，读顶点**。`head_top(x, y)` 是椭圆近似，头壳 loft 是 20 段直线，
+  两者在角突根部所在截面有约 0.06mm 偏差；包围盒相交只能证明「盒子碰上了」，
+  最远顶点 0.356mm 才是真正会被看到的那条缝。
+- **内外判定用「最近三角形 + 面法线符号」而不是射线奇偶**。根部顶点距头壳表面
+  ~0.1mm，射线在贴面处会因自退化三角形抖动，判反了就会说「粘上去的」。
+
+实测（T11 第三版参数，R0=0.88 / L1=3.00 / OUT=1.30）：
+
+```
+tiger      头壳顶 8.17mm                     span 65.19mm
+assassin   头壳顶 7.65mm                     span 79.95mm
+ironfrost  头壳顶 7.48mm   角突顶 10.31mm    span 59.82mm
+```
+
+- 角突让自身头顶高出自己头壳 **+4.7% span**（门槛 2.5%）；是整模最高点
+  （10.31 ≥ 触角梢 10.20mm）。
+- 跨款：比 tiger 头壳顶高 **26.2%**、比 assassin 高 **34.8%**（门槛 8%）。
+  像素层同口径实测 face 视角 ironfrost 164px / tiger 123px / assassin 81px。
+- 根部：两侧各 7 个根部顶点，离头壳最远 0.356mm，100% 在壳内；`horn_base↔horn_tip`
+  接缝最近 0.0002mm。
+
+**特征清单是人类知识，得手维护**：脚本能看出「ironfrost 有 horn」，但没法知道
+「该不该有」。所以 `TRAITS` 表（部件名、归属品种、贴合对象、注释引用的段）和三款
+参数一起演进 —— 和 `model-check` 的 `JOINT_PAIRS` 同一个道理。
+
+配套改动：`model-check` 的 `FEATURE_JOINTS` 按「侧」整组做**条件契约**（该侧一个
+都没有 = 合法跳过，部分存在 = 半截生成 FAIL，完整则查 anchor↔base、base↔tip）；
+`check-mirror` 加 `^horn_` 正则（左右两对，共 56 对）；`check-bump` 把角突 4 段
+按品种门控进 unwrap 名单；`material-check` 的族表按品种分层（`horn` 是铁甲独有族）。
+
+第一版的教训值得记一笔：基部半径写成 **0.44mm** —— 与触角根部
+（`ANT_PROF` 里 `0.44*cos/sin`）一模一样，face 视角下头顶那两根细棍被读成
+**第二对触角**，品种差异反而变成了混淆。拉到 0.88mm（2 倍）后长径比从 6.5:1 降到
+3.4:1，剪影上才是一段粗锥。
 
 ## 已知边界
 

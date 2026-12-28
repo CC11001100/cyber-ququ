@@ -119,6 +119,10 @@ MAT = {
  # 让方向光在壳上留一个锐利的小高光点 —— 无 envMap 时这是唯一能让眼睛"睁开"
  # 的信号。metallic 给中档：太高会抽干 diffuse 变黑（T7 已经踩过）。
  "cornea": ("(0.72,0.70,0.66)", "0.08", "0.18"),
+ # T11 甲质角突：硬壳。角突长在额冠最高处，是整只虫最亮的位置——"甲"与"肉"
+ # 的分别就靠这一点；粗糙度压到 0.34 让高光沿弧线拉成一道；
+ # metallic 只给 0.16：场景无 envMap，再高会把 diffuse 抽干变黑（T7 踩过）。
+ "horn":   ("(0.52,0.50,0.47)", "0.34", "0.16"),
 }
 def matop(name):
     c,r,m = MAT[name]
@@ -165,7 +169,8 @@ VARIANTS = {
     # 更**宽**（body_w 抬到 1.42，几乎是坦克的横向比例）、体长再压短（0.84），
     # 于是体长宽比落到 ~1.9，比 tiger 还矮一档，三款两两差 >15%。
     # 腿用最短最粗档（leg_r 1.34 但 leg_spread 0.80，像贴地的支撑柱），
-    # 触角短而粗（0.72），头上将加一对甲质角突（见 armor_horn 段）。
+    # 触角短而粗（0.72），头顶前部有一对甲质角突（见 armor_horn 段）：
+    # 埋进头壳、从额冠向上挑出约 3.0mm —— 三款里只有它有，正面剪影抬高一截。
     "ironfrost": dict(
         body_w=1.42, body_h=0.78,
         body_len=0.84,
@@ -411,6 +416,68 @@ ocellus_l = sphere((_oc_side_x, _oc_side_y, _oc_side_z - 0.10), 0.21, 8, (1,1,1)
 ocellus_r = sphere((_oc_side_x, -_oc_side_y, _oc_side_z - 0.10), 0.21, 8, (1,1,1))
 _oc_x = bx(_hx0 + (13.10 - _hx0) * VP["head_len"])
 ocellus = sphere((_oc_x, 0.0, head_top(_oc_x, 0.0) - 0.14), 0.26, 8, (1,1,1))
+
+# ---------- armor_horn（铁甲霜虬专属：一对甲质角突） ----------
+# 品种参数表里写着「头顶前部有一对甲质角突」，本段就是它的实现。三款里
+# 只有 ironfrost 生成（其余两款这里得到空列表），所以它是**品种专属特征**。
+#
+# 形状：两根粗短、逐段收细的锥管，从额冠左右两侧向上、略向外、略向后挑出。
+#
+# **粗细是这条特征能不能读出来的关键**：第一版把基部半径写成 0.44mm ——
+# 与触角根部（ANT_PROF 里 0.44*cos/sin）一模一样，于是 face 视角下头顶那两根
+# 细棍和触角同款，「角突」被读成第二对触角，品种差异反而变成混淆。实测
+# 截图（洋红背景 + only=head|clypeus|horn）确认了这个误读。改法是直接拉开
+# 量级：基部 0.88mm（= 触角的 2 倍），梢部 0.22mm，长度 3.0mm —— 长径比
+# 从 6.5:1 降到 3.4:1，剪影上是一段粗锥而不是一根线。
+# 外张 1.30mm 让两根从中间的「冠」向外分叉，正面看是一个明确的山字形顶点；
+# 向后各倒 0.55mm 是为了不让粗角撞上触角窝（触角窝在 x≈12.9，角突根在 10.3）。
+#
+# 贴合（验收标准 #3）：根部**埋进头壳**，不是浮在表面。头壳表面按
+# head_top(x, y) 的椭圆截面求值，每根角突的第一段从 surface - 0.30mm 出发，
+# 第二段刚好切在 surface 上 —— 根部完全在壳内，整根与其交点处无缝隙。
+# 不写死世界坐标的理由与复眼/眼缘相同：head_w/head_h/head_len 三款都不同，
+# 同一个常量会让 tiger 的角突陷进壳里、assassin 的飘在半空（虽然另两款不生成，
+# 但这套定位法留给了以后可能加角的品种）。
+_HORN_ONLY = "ironfrost"
+_HORN_ROOT_X = 10.30         # sculta 原始坐标（未按品种缩放），在额冠前半段（头顶前部）
+_HORN_ROOT_Y = 1.50          # 体侧方向的偏移半值（根部分在额冠左右两侧）
+_HORN_R0 = 0.88              # 基部半径（mm）—— 触角根部 0.44mm 的两倍，避免被读成触角
+_HORN_R1 = 0.22              # 梢部半径（mm）
+_HORN_LEN_Z = 3.00           # 向上挑出的高度（mm）—— 头壳顶面约 7.2~7.4mm，抬到 10.1mm
+                             # 后头顶成为整只虫最高的部位（触角梢约 10.2mm）
+_HORN_OUT_Y = 1.30           # 向上挑的过程中向外张开的量（mm）：两根从中间分叉
+_HORN_BACK_X = 0.55          # 梢部相对根部向后（−X）倒的量（mm），避开触角窝
+_SEG_R = (_HORN_R0 * 0.34,)  # 两段接缝处的半径（base 收 / tip 起，连续）
+
+
+def armor_horn(side):
+    """一根甲质角突：返回 (partName, expr) 列表；非 ironfrost 品种返回 []。
+
+    路径四站：根部（壳内 surface-0.30）→ 穿出点（surface+0.14）→ 中段（爬到
+    一半并外张）→ 梢部。半径由 0.88mm 收细到 0.22mm，分两段 sweep 拼（sweep 的
+    scale_end 只能表达首尾比例，两段各收一档才能做出"先粗后细"的锥形）。
+    """
+    if VARIANT != _HORN_ONLY:
+        return []
+    hx = bx(_hx0 + (_HORN_ROOT_X - _hx0) * VP["head_len"])
+    hy = _HORN_ROOT_Y * VP["head_w"] * side
+    surf = head_top(hx, abs(hy))
+    root = (hx, hy, surf - 0.30)
+    pierce = (hx + 0.05, hy + 0.16 * side, surf + 0.14)
+    mid = (hx - _HORN_BACK_X * 0.45, hy + _HORN_OUT_Y * 0.55 * side, surf + _HORN_LEN_Z * 0.55)
+    tip = (hx - _HORN_BACK_X, hy + _HORN_OUT_Y * side, surf + _HORN_LEN_Z)
+    name = f"horn_{'l' if side > 0 else 'r'}"
+    base = sweep_seg(root, pierce, _HORN_R0, _SEG_R[0], n=10,
+                     bend=blend_pts(root, pierce, 0.5), name=f"{name}_base")
+    upper = sweep_seg(pierce, tip, _SEG_R[0], _HORN_R1, n=10, bend=mid,
+                      name=f"{name}_tip")
+    # 甲质硬壳：两条片段都挂 horn 材质（材质共享键会把它们并成一个实例）
+    horn_mat = matop("horn")
+    return [(f"{name}_base", base + " | smooth(36)" + horn_mat),
+            (f"{name}_tip", upper + " | smooth(36)" + horn_mat)]
+
+
+_HORN_L, _HORN_R = armor_horn(1), armor_horn(-1)
 
 # 唇基（clypeus）：分前/后两片。后片贴着头前缘（大、横条），前片向下垂
 # （小、上宽下窄），两片之间有 0.10mm 缝隙——正视图能看出"唇基缘"。
@@ -925,6 +992,10 @@ _VCOLOR = {
     "rim":      "vcolor(ao=0.09, color=(1.00,1.00,1.00))",
     # 复眼：基色已经是 near-black，只保留一档弱渐变让球面不生硬
     "eye":      "vcolor(ao=0.12, color=(1.00,1.00,1.00))",
+    # T11 甲质角突：最亮的位置在梢部（朝上看光），根部埋在壳里本来就看不清，
+    # 所以渐变要**弱**（ao 0.10，底保留 88%）—— 角突要读成"硬壳"，不能像腿那样
+    # 从根到梢暗下去，否则会被误读成一截细腿。
+    "horn":     "vcolor(ao=0.10, color=(1.00,1.00,1.00))",
 }
 # 部件名 → 语义名。gen 出来的名字是工程化的（ant_l / femur_fore_l_a / cer_l_0 …），
 # 与 _VCOLOR 的语义键不是一套词，必须显式映射；前缀猜测不可靠。
@@ -945,7 +1016,7 @@ _VCOLOR_ROLE = [
 ] + [(n, "cerci") for n in [f"cer_{s}_{i}" for s in "lr" for i in range(4)]] + [
     ("mand_l_tooth", "tooth"), ("mand_r_tooth", "tooth"),
     ("mand_l_base", "neck"), ("mand_r_base", "neck"),
-]
+] + [(n, "horn") for n in ("horn_l_base", "horn_l_tip", "horn_r_base", "horn_r_tip")]
 _VCOLOR_ROLE = dict(_VCOLOR_ROLE)
 _ANT_BASE_SEGS = ("socket", "scape", "pedicel")
 for _s in _ANT_BASE_SEGS:
@@ -972,7 +1043,11 @@ for _pos in ("fore", "mid", "hind"):
 # 不做的部件：腿/触角/尾须/口器这些细长附肢 —— 它们的 UV 在屏幕上只有几像素宽，
 # 贴图细节读不出来，unwrap 却同样要涨顶点数与索引；全量 unwrap 实测体积 +111%，
 # 远超 25% 预算。这里只挑占屏幕面积最大的 6 类。
-_UNWRAP_PARTS = {"body", "pronotum", "head", "neck", "wing_l", "wing_r"}
+_UNWRAP_PARTS = {"body", "pronotum", "head", "neck", "wing_l", "wing_r",
+                 # T11：角突是贴在额冠最高处的甲质块，正对 key 光、在屏幕上
+                 # 稳定占 1500+ 像素；给它同样的凹凸纹理，才不会在一整片
+                 # 带绒纹的头壳上读成"两块光滑塑料"。
+                 "horn_l_base", "horn_l_tip", "horn_r_base", "horn_r_tip"}
 
 def vcolor_for(name):
     role = _VCOLOR_ROLE.get(name)
@@ -1007,6 +1082,9 @@ add("cornea_r", cornea_r)
 add("ocellus", ocellus)
 add("ocellus_l", ocellus_l)
 add("ocellus_r", ocellus_r)
+# T11 甲质角突：只有 ironfrost 会拿到部件（armor_horn 对 else 返回 []）
+for _nm, _expr in (_HORN_L + _HORN_R):
+    add(_nm, _expr)
 
 add("clypeus", clypeus_post)
 add("clypeus_ant", clypeus_ant)
