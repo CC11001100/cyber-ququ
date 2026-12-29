@@ -296,7 +296,7 @@ scripts/check-abdomen.mjs 腹部体节棱线 + 距刺/跗爪几何断言
 scripts/model-check.mjs  部件间几何体检（脱离/重叠/退化/整体尺度）
 scripts/material-check.mjs 材质差异自检（37 项：品种手感参数、材质共享、COLOR_0 生效、专属族覆盖、族类区间矩阵）
 scripts/check-species-trait.mjs 品种专属特征（15 项：该有的有/不该有的没有、剪影抬升、根部贴合、注释-实现一致）
-scripts/check-eye.mjs 复眼可读性（14 项：face 特写眼区 p99 高于周围头壳 20%、高光确实来自角膜）
+scripts/check-eye.mjs 复眼可读性（27 项：face 特写 + 游戏机位两套口径下的眼区高光、眼缘与逐件可见）
 scripts/check-abdomen-visibility.mjs 腹侧可读性（17 项：vent 视角腹面非黑占比比基线高 ≥15pp、棱线对比 ≥1.2、腿不跟着亮）
 scripts/check-bump.mjs 表面细节（32 项：主力 6 类带 TEXCOORD_0+TANGENT+COLOR_0、bumpMap 只挂有 UV 的、像素差异 ≥1%、体积 ≤25%）
 scripts/check-game-silhouette.mjs 游戏机位辨识度（口径一致性 + 三款两两可辨 + ironfrost 角突几何与材质可读性 + 三款×10 组可读性盘点）
@@ -313,7 +313,7 @@ npm start               # 另开终端
 node scripts/render.js /tmp        # 截图自检：页面无错误、蛐蛐在安全区
 npm run anim                       # 动画/材质自检（17 项）：腿在动、三角步态反相、技能姿态、材质命中
 npm run check:material             # 材质差异自检（32 项，自己起临时服务，不需要 npm start）
-npm run check:eye                  # 复眼可读性（14 项，自己起临时服务 + SwiftShader 截图）
+npm run check:eye                  # 复眼可读性（27 项：face 特写 + view=game 两套口径，自己起临时服务）
 npm run check:bump                 # 表面细节（32 项，UV 落盘 / bumpMap 挂载 / 像素可见，自己起临时服务）
 npm run check:abdomen:visibility   # 腹侧可读性（17 项，vent 视角腹面/棱线，自己起临时服务）
 npm run check:game-silhouette      # 游戏机位辨识度（口径 + 两两可辨 + 角突几何/材质 + 三款×10 组盘点，自己起临时服务）
@@ -336,7 +336,7 @@ node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8
 | `npm run modelcheck` | `model-check.mjs --strict` | 部件间几何体检（见下，含品种专属关节的条件契约） |
 | `npm run check:species-trait` | `check-species-trait.mjs` | 品种专属特征：该品种有/其余品种没有、剪影抬升 ≥8%、根部插壳不开裂、注释承诺的段真的产出部件 |
 | `npm run check:material` | `material-check.mjs` | 三款材质族逐项比对设计表 + 材质共享 + COLOR_0 生效 + 铁甲全族区间矩阵（见下） |
-| `npm run check:eye` | `check-eye.mjs` | face 特写眼区 p99 比周围头壳高 ≥20%，且关掉角膜后亮度明显下降（见下） |
+| `npm run check:eye` | `check-eye.mjs` | face 特写下眼区 p99 比周围头壳高 ≥20% 且关掉角膜后明显下降；view=game 下眼区仍高 ≥18%、内部对比 ≥2、眼珠/眼缘/角膜逐件可见（见下） |
 | `npm run check:bump` | `check-bump.mjs` | 主力 6 类带 TEXCOORD_0+TANGENT+COLOR_0、bumpMap 只挂有 UV 的部件、带/摘 bump 像素差 ≥1%、体积增长 ≤25%（见下） |
 | `npm run check:abdomen:visibility` | `check-abdomen-visibility.mjs` | vent 视角腹面非黑占比 ≥ 基线 +15pp、棱线 vs 邻接腹面 p50 ≥1.2、腿 p50 ≤45（见下） |
 | `npm run check:game-silhouette` | `check-game-silhouette.mjs` | 游戏真实机位（view=game）下的辨识度：镜头口径与 updateCamera 逐项一致、三款两两形状或体色可辨、ironfrost 角突几何与材质仍可读、三款×10 部件组逐组像素/占比/亮度盘点（见下） |
@@ -448,7 +448,7 @@ cornea=0.08/0.18(玻璃) horn=0.22/0.04(甲面)
 ```
 改回原值后重建基线，复跑三款 4 视角全部 0.000%。
 
-### `scripts/check-eye.mjs`：复眼可读性（14 项）
+### `scripts/check-eye.mjs`：复眼可读性（27 项）
 
 几何体检、材质表比对、截图回归三层都有「眼睛」的盲区：
 
@@ -483,6 +483,48 @@ shade 取 1.40 而不是 1.00：1.00 时三款分别是 +151% / +54% / +13%，ir
 （`isCornea:false, shade 1.00, rough 0.10, metal 0.55`）→ 9 条 FAIL（三款"只高
 13%、81%、73%"+"关掉角膜后仍有 90%、123%、138%"）；把 cornea 规则整条删掉（退回
 body）→ 7 条 FAIL。还原后 14 项全过。
+
+#### 游戏机位眼区可读性（T16，13 项）
+
+上面 14 项全部跑在 face 特写（zoom 0.30、target=head）—— 玩家一帧都看不到那个机位。
+T15 组级盘点把眼区（`eye` + `eye_rim` + `cornea` + `ocellus`）量成 ironfrost 游戏机位
+下的**全模最暗组**（mean 52.1，躯干 109.9、腹节 119.1）。但那是个混杂量：眼珠本身
+就该近黑（T8 刻意关掉顶点色，避免被纵向渐变吞成纯黑）。T16 先把眼区拆开逐件量：
+
+| 逐件可见（view=game） | tiger | assassin | ironfrost |
+|---|---|---|---|
+| `eye_l/r` 眼珠 p50 | 0.9 | 10.4 | 0.8 |
+| `eye_rim_l/r` 眼缘 p50 | 53 | 71 | 70 |
+| `cornea_l/r` 角膜 p50 / p99 | 122 / 227 | 171 / 249 | 185 / 234 |
+| `ocellus` 单眼像素 / p50 | 10 / 38 | 7 / 46 | 9 / 9 |
+
+结论是**非材质缺陷、是口径缺口**：T8 的「眼珠近黑 + 角膜一层锐高光」在游戏机位仍然
+成立，缺的只是没人把它量在玩家机位。于是新增四条断言（A 全模 / B 隐藏眼簇 /
+C 只隐角膜，用 A-B 亮度差 > 4 取眼区，紧邻头壳环 R=6px——游戏机位下眼区直径只有
+8~14px，14px 环会够到翅面高光）：
+
+| 断言 | 门槛 | 实测 tiger / assassin / ironfrost | 拦什么 |
+|---|---|---|---|
+| 眼珠 / 眼缘 / 角膜逐件可见 | matched ≥1 且 px ≥20 / 30 / 30（ocellus 仅观测） | 127 / 118 / 133；69 / 71 / 72；133 / 130 / 141 | 眼几何被头壳埋掉、部件改名导致组静默变空白 |
+| 眼区 p99 ≥ 紧邻头壳 p99 × **1.18** | 1.18 | 1.52 / 1.56 / 1.22 | 游戏机位下眼睛没有高光可读 |
+| 眼区内部对比 p99/p50 ≥ **2.0** | 2.0 | 3.68 / 3.65 / 3.66 | 眼区读成一片平涂（暗部被提亮成灰球） |
+| 关掉角膜后眼区 p99 ≤ **0.90** | 0.90 | 0.59 / 0.83 / 0.57 | 高光其实来自眼珠/眼缘，角膜只是顺带 |
+
+门槛取值理由：
+- **1.18** 而不是 face 特写的 1.20：game 机位下最暗款（ironfrost）实测只有 1.22，
+  头壳自己有一片大高光（p99 188）把基准抬得很高。留 3% 抖动余量，又不放行「角膜
+  整条消失」的回退（变异实测降到 1.07 / 1.00 / 0.92）。
+- **0.90**：assassin 实测 0.83 是三者最高 —— 它的 `_eye` 覆盖 rough 0.06 / metal 0.30
+  让眼珠本身也反光（玄青刺客的品种设计），0.90 正好容下它，又不放行「关角膜不掉亮度」。
+- **ocellus 只观测**：单眼在 game 机位只有 7~10px，给它设像素门槛会变成
+  「截图分辨率断言」而不是可读性断言。
+
+**变异验证（T16，三条都实做过，改一处 → FAIL → 还原 → PASS —— 覆盖四条断言）**：
+① 把 `MATERIAL_RULES.cornea` 改成哑光暗色（`shade 0.60 / rough 0.90`）→ 新段 3 条 FAIL
+（tiger 107%、ironfrost 92% 都掉到 1.18 以下；assassin 因眼珠自带反光关角膜后仍 100%）；
+② 把 `eyeBody` / `eyeRim` 的匹配正则改成永不命中 → 三款「正则匹配 0 个 mesh」共 6 条 FAIL；
+③ 把 `GAME_MIN_LIFT` 由 1.18 抬到 1.60 → 三款分别 152% / 156% / 122% 全部 <160%，
+3 条 FAIL。②+③ 合跑一次输出 9 项失败。还原后 27 项全过。
 
 ### `scripts/check-abdomen-visibility.mjs`：腹侧可读性（17 项）
 
