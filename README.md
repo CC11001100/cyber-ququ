@@ -294,12 +294,12 @@ scripts/balance.mjs 难度矩阵与三品种两两胜率回归
 scripts/check-mirror.mjs 左右镜像对称几何断言（三款共 56 对）
 scripts/check-abdomen.mjs 腹部体节棱线 + 距刺/跗爪几何断言
 scripts/model-check.mjs  部件间几何体检（脱离/重叠/退化/整体尺度）
-scripts/material-check.mjs 材质差异自检（32 项：品种手感参数、材质共享、COLOR_0 生效）
+scripts/material-check.mjs 材质差异自检（34 项：品种手感参数、材质共享、COLOR_0 生效、专属族覆盖守卫）
 scripts/check-species-trait.mjs 品种专属特征（15 项：该有的有/不该有的没有、剪影抬升、根部贴合、注释-实现一致）
 scripts/check-eye.mjs 复眼可读性（14 项：face 特写眼区 p99 高于周围头壳 20%、高光确实来自角膜）
 scripts/check-abdomen-visibility.mjs 腹侧可读性（17 项：vent 视角腹面非黑占比比基线高 ≥15pp、棱线对比 ≥1.2、腿不跟着亮）
 scripts/check-bump.mjs 表面细节（32 项：主力 6 类带 TEXCOORD_0+TANGENT+COLOR_0、bumpMap 只挂有 UV 的、像素差异 ≥1%、体积 ≤25%）
-scripts/check-game-silhouette.mjs 游戏机位辨识度（口径一致性 + 三款两两可辨 + ironfrost 角突在真实对局帧可辨）
+scripts/check-game-silhouette.mjs 游戏机位辨识度（口径一致性 + 三款两两可辨 + ironfrost 角突几何与材质可读性）
 scripts/animation-check.mjs 动画/材质自检（17 项，含「改名后静默失去材质」检测）
 scripts/inspect-model.mjs + model-inspector.html  逐视角模型截图（/__insp）
 scripts/render.js  Playwright 截图自检
@@ -339,7 +339,7 @@ node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8
 | `npm run check:eye` | `check-eye.mjs` | face 特写眼区 p99 比周围头壳高 ≥20%，且关掉角膜后亮度明显下降（见下） |
 | `npm run check:bump` | `check-bump.mjs` | 主力 6 类带 TEXCOORD_0+TANGENT+COLOR_0、bumpMap 只挂有 UV 的部件、带/摘 bump 像素差 ≥1%、体积增长 ≤25%（见下） |
 | `npm run check:abdomen:visibility` | `check-abdomen-visibility.mjs` | vent 视角腹面非黑占比 ≥ 基线 +15pp、棱线 vs 邻接腹面 p50 ≥1.2、腿 p50 ≤45（见下） |
-| `npm run check:game-silhouette` | `check-game-silhouette.mjs` | 游戏真实机位（view=game）下的辨识度：镜头口径与 updateCamera 逐项一致、三款两两形状或体色可辨、ironfrost 角突仍可读（见下） |
+| `npm run check:game-silhouette` | `check-game-silhouette.mjs` | 游戏真实机位（view=game）下的辨识度：镜头口径与 updateCamera 逐项一致、三款两两形状或体色可辨、ironfrost 角突几何与材质仍可读（见下） |
 | `npm run check:snapshot` | `snapshot-check.mjs` | 截图回归：真实材质渲染 vs 基线逐像素比对（需服务端） |
 
 品种列表在 `check-mirror.mjs` / `check-abdomen.mjs` / `smoke.mjs` 里都**从
@@ -373,7 +373,7 @@ node scripts/model-check.mjs /tmp/mut_head_x5.glb   # 参数可直接给 .glb �
 # → ✗ 关节断开 3.97mm：head ↔ neck（阈值 1mm）   退出码 1
 ```
 
-### `scripts/material-check.mjs`：品种材质差异自检（32 项）
+### `scripts/material-check.mjs`：品种材质差异自检（34 项）
 
 截图回归能抓到"画面变了"，但抓不到"**三款是否真的各有差异**"——三款一起被压暗
 （或三款一起走同一档手感参数），截图回归反而可能因为基线同步更新而全绿。这个脚本
@@ -389,6 +389,8 @@ node scripts/model-check.mjs /tmp/mut_head_x5.glb   # 参数可直接给 .glb �
 | leg / spine 的取值不等于 body 那档 | 上面那条的专门守卫（按 role 查时两者会全等于 body） |
 | 最高 metal ≤ 0.55 | 无 envMap 时高 metal 把 diffuse 抽干 → 黑成剪影 |
 | 三款体色线性亮度 ≥ 0.03，且两两比值 ≥ 1.5 | 冷色品种在暖光下渲染成黑块（实测刺客 #1b2a1e 亮度 0.020） |
+| 品种专属族（只有部分品种有零件的族，目前只有 `horn`）必须有 `VARIANT_RULES[品种]._<族>` 覆盖 | 新增专属族时漏写覆盖 → 静默落回基值，角突与铁甲其他族不是一个质感（T13 实测角突 mean 68.3 vs 头壳 99.8） |
+| 角突与头壳同族手感：`|rough差| ≤ 0.08`、`rough ≤ head.rough`、`metal ≤ head.metal × 1.5` | 角突覆盖写成"另一个质感"（锐到反光或糙到哑），在 46° 掠射下读不出甲面感 |
 | 页面无 JS 错误 / 无外部 URL 请求 | 零外部资源约定（CDN 字体/脚本）被破坏 |
 
 设计表（`MATERIAL_RULES` / `VARIANT_RULES`）是 `export` 出去**直接被本脚本 import** 的，
@@ -401,6 +403,8 @@ node scripts/model-check.mjs /tmp/mut_head_x5.glb   # 参数可直接给 .glb �
 3. 共享键追加 `${base.name}` → 3 条 FAIL（13 个实例 / 12 个族，"被拆开"明细直接指出）
    这条第一次没测出来：旧断言只看"实例总数 ≤ 族数+2"（13 恰好在上限内），
    正是为了拦住它才把断言改成语义化的"同族共用一个实例"。
+4. 删掉 `VARIANT_RULES.ironfrost._horn`（T13 加守卫时实测）→ 2 条 FAIL
+   （专属族覆盖 + 角突与头壳同族手感），都是新加的两条。
 
 ### `scripts/snapshot-check.mjs`：截图回归（材质/观感）
 
@@ -706,9 +710,15 @@ L1 从 3.00 提到 5.00 是 T12 的决定：特写机位 3.00mm 已让 face 视�
    分工不同：tiger↔assassin、assassin↔ironfrost 靠形状；而 **tiger↔ironfrost 形状几乎
    相同（面积差 1%），靠的是体色（ΔE 40.3，全场景最高）**。强求三对都靠剪影等于逼着
    破坏 tiger/ironfrost 各自合理的剪影。
-3. **ironfrost 角突可辨**：`horn_*` 剪影梢比 `head+clypeus` 剪影顶高出 ≥ 画面高的 2%
+3. **ironfrost 角突几何可辨**：`horn_*` 剪影梢比 `head+clypeus` 剪影顶高出 ≥ 画面高的 2%
    （=18px），占全模高 ≥12%，且落在头壳水平范围内。这条是 T11「兑现了特征但游戏里
    看不到」的延续。
+4. **ironfrost 角突材质可读（T13）**：只看剪影**内**的本体像素（剔除 `outline_` 描边壳，
+   描边是纯色放大背面壳、与材质无关），角突 mean ≥ 头壳本体 p50 的 90%、≥ 躯干本体 mean
+   的 85%。T13 实测修复前角突 mean 60.5 / p50 62 = 头壳 p50 的 60%、躯干 mean 的 55%
+   ——「几何上挑出来了，但暗到熔进头壳阴影」。门槛取 90%/85% 而非 85%/80%，是因为修复后
+   实测 119%/109% 与头壳/躯干已在同一档亮度，压到 85%/80% 会让「glow 调到 0.12」这种
+   轻度回退静默放行。
 
 **躯干口径剔除触角/足/尾须**：全模剪影的上下缘永远被触角梢（`ant_l/r`）与爪尖
 （`claw_*`）撑满，三款几乎一样（371×126 / 363×111 / 363×128）—— 那是摆动的细长附件，
@@ -725,6 +735,9 @@ L1 从 3.00 提到 5.00 是 T12 的决定：特写机位 3.00mm 已让 face 视�
 
 - 两两差异：tiger-assassin 高宽比差 64% / 面积差 77%；assassin-ironfrost 106% / 79%；
   tiger-ironfrost 形状接近（25% / 1%）但 **ΔE 40.5**。
+- 角突材质（T13 修复后）：角突本体 mean 119.8 / p50 116（n=155，亮度区间 85~169），
+  对比头壳本体 p50 101（n=1208）、躯干本体 mean 109.9（n=9565）—— 头壳的 119%、
+  躯干的 109%。修复前同一口径为 60.5 / 62（60% / 55%）。
 - 实测镜头：dist 0.197m / 仰角 46.87° / FOV 36° / rimY 0.126 / aspect 1.6 / midY 0.0047
   / camY 0.1485 / lookY 0.0244 —— 与 `updateCamera` 稳态逐项一致（`camY = midY + dist*sin(elev)`、
   `lookY = midY + dist*0.10` 两项同构性也单独断言）。
@@ -736,6 +749,11 @@ y=482 vs 角突梢 489/485），那条会在正确的模型上永久 FAIL。真�
 改 `public/js/main.js` 的相机公式、`renderer.js` 的 FOV、或 `config.mjs` 的罐壁高时，
 必须同步 `check-game-silhouette.mjs` 顶部的 `GAME` 常量区，否则口径断言会 FAIL ——
 这正是它存在的意义。
+
+**变异验证（T13）**：删掉 `MATERIAL_RULES.horn` 的 `glow` → 材质可读性两条 FAIL
+（角突 mean 63.0 = 头壳的 63%、躯干的 57%）；删掉 `VARIANT_RULES.ironfrost._horn` +
+`glow` → 60.5 / 62（60% / 55%）双 FAIL。说明这两条断言真的在拦「角突熔进阴影」，
+不是常量写死凑绿。
 
 ## 已知边界
 

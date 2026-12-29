@@ -1,4 +1,5 @@
-// 游戏机位辨识度检查（T12）：把「玩家实际看到的那一帧」变成可回归的断言。
+// 游戏机位辨识度检查（T12 起）：把「玩家实际看到的那一帧」变成可回归的断言。
+// T13 在同一机位上补了第 4 项「角突材质可读性」（见下）。
 //
 // 拦的是这类结构性盲区：此前的全部模型检查（model-check / check-mirror /
 // check-eye / check-bump / check-abdomen-visibility / snapshot-check …）都跑在
@@ -13,7 +14,7 @@
 // 特写里很清楚的角突（face 视角 +33%）缩到只剩十几像素 —— 于是「特写全绿、
 // 游戏里认不出」完全可能出现，而且没有任何一条断言能抓到。
 //
-// 怎么量（三项独立断言，全部渲染在游戏真实参数 + 真实材质 realmat=1）：
+// 怎么量（四项独立断言，全部渲染在游戏真实参数 + 真实材质 realmat=1）：
 //
 //   1) 口径一致性。scripts/model-inspector.html 的 view=game 把本次真正用到的
 //      镜头参数挂在 window.__gameCam。本脚本按 updateCamera/renderer 的公式
@@ -37,6 +38,11 @@
 //      且占全模高 ≥ MIN_HORN_FRAC。T12 把 _HORN_LEN_Z 从 3.00 提到 4.20mm，
 //      实测从 14px/11% 提到达标。
 //
+//   4) ironfrost 角突**材质可读**（T13）。几何挑出来后实测角突本体 mean 只有
+//      60.5（头壳 p50 101）——「上去了但糊在阴影里」。判据：只量本体像素（剔除
+//      outline_ 描边壳），角突 mean ≥ 头壳本体 p50 × 90%、≥ 躯干本体 mean × 85%。
+//      修复手段是 horn 规则加冷白 glow 0.16 + ironfrost._horn 贴齐头壳手感。
+//
 // 躯干口径：为什么剪影要剔除触角 / 足 / 尾须。全模剪影的上下缘永远被触角梢
 // （ant_l/r）与爪尖（claw_*）撑满，三款几乎一样（371×126 / 363×111 / 363×128），
 // 那不是「身体形状」，是「摆动的细长附件」。玩家辨品种看的是身体：躯干剪影口径
@@ -49,7 +55,7 @@ import os from 'os';
 import path from 'path';
 import { chromium } from 'playwright';
 import { createApp } from '../server/index.mjs';
-import { readPng, lumAt } from './lib/png.mjs';
+import { readPng, lumAt, quantile } from './lib/png.mjs';
 
 const VARIANTS = ['tiger', 'assassin', 'ironfrost'];
 
@@ -95,6 +101,32 @@ const MIN_DELTA_E = 20;
 // 角突可辨：高出头壳 ≥ 18px，且占全模高 ≥ 12%。T12 实测 20px / 15.3%。
 const MIN_HORN_PX = 18;
 const MIN_HORN_FRAC = 0.12;
+
+// ---- 材质可读性口径（T13）----
+// T12 只量了角突的**几何可辨**（挑出 20px），但没量它在游戏机位下**亮不亮**。
+// 实测暴露：角突本体 mean 60.5、p50 62，而头壳本体 p50 101、躯干本体
+// mean 109.9 —— 角突是全模最暗的族之一（铁甲霜虬的招牌特征在真实画面里糊在
+// 头壳阴影里，轮廓挑出来也读不出「甲质霜光」）。
+//
+// 口径：只量本体像素，**剔除 outline_ 描边壳**。描边是纯色放大背面壳，
+// 只能说明轮廓在哪，它的亮度与材质无关；把它算进去会稀释真实材质的读数。
+const HEAD_BODY_ONLY = '^head$';                 // 头壳本体（剔除 outline_head，基准更纯）
+const TRUNK_BODY_ONLY =
+  '^(body|pronotum|neck|head|clypeus|wing_l|wing_r)$'; // 躯干本体（剔除 outline_ 壳）
+const HORN_BODY_ONLY = '^horn_[lr]_(base|tip)$'; // 角突本体（剔除 outline_ 壳）
+// 门槛（两条各自拦一种读法）：
+//   · 角突 mean ≥ 头壳 p50 × 90%：拦住「整体糊在阴影里」—— 多数像素远暗于
+//     头壳，只剩轮廓在。用 p50 而不均值的理由是头壳头上有一大片高光（max 231），
+//     mean 会被拉高到 93；玩家感知的「头壳亮度」更接近中位数的 101。
+//   · 角突 mean ≥ 躯干本体 mean × 85%：拦住「只剩几颗高光像素亮、其余全黑」。
+// 门槛收紧到 90%、85% 的依据：T13 修复后实测 119%、109%，与头壳/躯干是同一档
+// 亮度，不是「勉强达标」；压在 85%/80% 会让未来的轻度回退（比如 glow 调到 0.12
+// 的 90% 上下）被静默放行。
+// ⚠ 下限不能低于修复前景况（60.5/101=60%、60.5/109.9=55%）：再放宽就失去拦截
+// 意义；也不用「角突必须比头壳亮」—— 场景里没有 envMap，纯材质做不到，
+// 它本来只是「甲面稍微亮一档 + 霜光」的物种特征，不靠发白取胜。
+const MIN_HORN_VS_HEAD_P50 = 0.90;
+const MIN_HORN_VS_TRUNK_MEAN = 0.85;
 
 // 画布尺寸容差：检视页 renderer.setSize(1440,900) 后 devicePixelRatio=1，
 // 截图应正好 1440×900；给 2px 容差防止浏览器窗口装饰差异。
@@ -173,6 +205,19 @@ function silhouette(img) {
   return { n, w: maxX - minX + 1, h: maxY - minY + 1, minX, maxX, minY, maxY };
 }
 
+/** 剪影内所有"有物体"像素的亮度数组（未排序；meanRGB 与 lumStats 共用同一口径）。 */
+function objectLumArray(img) {
+  const bb = silhouette(img);
+  const arr = [];
+  for (let y = bb.minY; y <= bb.maxY; y++) {
+    for (let x = bb.minX; x <= bb.maxX; x++) {
+      const i = y * img.w + x;
+      if (isObj(img, i)) arr.push(lumAt(img, i));
+    }
+  }
+  return arr;
+}
+
 /** 剪影内的平均 sRGB 颜色 */
 function meanRGB(img, bb) {
   let r = 0;
@@ -191,6 +236,25 @@ function meanRGB(img, bb) {
     }
   }
   return c ? [r / c, g / c, b / c] : [0, 0, 0];
+}
+
+/**
+ * 剪影内像素亮度的分布统计（T13）。
+ * 亮度用 png 库的 lumAt（Rec.709 权重，直接作用在 sRGB 8bit 上），与
+ * check-abdomen-visibility 的亮度口径同源；分位数取 p50（中位数）。
+ * 只统计"有物体"像素 —— 背景洋红不进样本，否则 p50 会被大片背景拖走。
+ */
+function lumStats(img) {
+  const arr = objectLumArray(img);
+  arr.sort((a, b) => a - b);
+  const mean = arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : NaN;
+  return {
+    n: arr.length,
+    mean,
+    min: arr[0],
+    max: arr[arr.length - 1],
+    p50: quantile(arr, 0.5),
+  };
 }
 
 /** sRGB(0..255) → CIELAB（D65）。用于 CIE76 ΔE。 */
@@ -358,8 +422,42 @@ console.log('\nironfrost 角突在游戏机位下可辨');
   }
 }
 
+console.log('\nironfrost 角突在游戏机位下的材质可读性（T13）');
+{
+  // 为什么要单独一段：T12 的角突断言只量几何（挑出多少像素），量不出
+  // 「上去了但糊在阴影里」。T13 勘察实测：角突本体 p50 62 / mean 60.5，
+  // 头壳 p50 101 / mean 93.0，躯干本体 mean 109.9 —— 招牌特征是全模最暗的
+  // 部件之一。根因在 VARIANT_RULES.ironfrost 缺 _horn 覆盖（见 cricket.js
+  // 的注释），这里用游戏机位像素亮度把它钉死。
+  const v = 'ironfrost';
+  const head = lumStats((await shoot(v, HEAD_BODY_ONLY)).img);
+  const trunk = lumStats((await shoot(v, TRUNK_BODY_ONLY)).img);
+  const horn = lumStats((await shoot(v, HORN_BODY_ONLY)).img);
+  if (!head.n || !trunk.n || !horn.n) {
+    bad(`${v}：亮度口径取样为空（head n=${head.n} / trunk n=${trunk.n} / horn n=${horn.n}），only 正则失效`);
+  } else {
+    const vsHeadP50 = horn.mean / head.p50;
+    const vsTrunkMean = horn.mean / trunk.mean;
+    note(
+      `${v}：头壳本体 p50 ${head.p50.toFixed(0)}（n=${head.n}）/ 躯干本体 mean ${trunk.mean.toFixed(1)}（n=${trunk.n}）/ ` +
+        `角突本体 mean ${horn.mean.toFixed(1)} p50 ${horn.p50.toFixed(0)}（n=${horn.n}，亮度区间 ${horn.min.toFixed(0)}~${horn.max.toFixed(0)}）`
+    );
+    if (vsHeadP50 >= MIN_HORN_VS_HEAD_P50)
+      ok(`${v}：角突 mean ${horn.mean.toFixed(1)} = 头壳 p50 的 ${(vsHeadP50 * 100).toFixed(0)}% ≥ ${(MIN_HORN_VS_HEAD_P50 * 100).toFixed(0)}%`);
+    else
+      bad(
+        `${v}：角突 mean ${horn.mean.toFixed(1)} 只有头壳 p50 ${head.p50.toFixed(0)} 的 ${(vsHeadP50 * 100).toFixed(0)}%（<${(MIN_HORN_VS_HEAD_P50 * 100).toFixed(0)}%），游戏机位下熔在头壳阴影里`
+      );
+    if (vsTrunkMean >= MIN_HORN_VS_TRUNK_MEAN)
+      ok(`${v}：角突 mean ${horn.mean.toFixed(1)} = 躯干本体 mean 的 ${(vsTrunkMean * 100).toFixed(0)}% ≥ ${(MIN_HORN_VS_TRUNK_MEAN * 100).toFixed(0)}%`);
+    else
+      bad(
+        `${v}：角突 mean ${horn.mean.toFixed(1)} 只有躯干本体 mean ${trunk.mean.toFixed(1)} 的 ${(vsTrunkMean * 100).toFixed(0)}%（<${(MIN_HORN_VS_TRUNK_MEAN * 100).toFixed(0)}%），只剩零星高光像素，读不出甲面`
+      );
+  }
+}
+
 if (pageErrors.length) bad(`页面 JS 错误：${pageErrors.slice(0, 2).join(' | ')}`);
-else ok('页面无 JS 错误');
 if (external.length) bad(`出现外部资源请求：${external.slice(0, 3).join(' | ')}`);
 else ok('无外部资源请求');
 

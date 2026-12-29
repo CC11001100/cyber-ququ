@@ -254,6 +254,54 @@ for (const fam of ['leg', 'spine']) {
   record(`族 ${fam}：没有退化成 body 的手感参数`, same.length === 0, same.length ? `与 body 相同的：${same.join(',')}` : 'ok');
 }
 
+// ---- T13 族覆盖完整性守卫 ----
+// 拦的是「品种专属族静默落回基值」：VARIANT_RULES 是「按族查表、缺则用基值」，
+// 缺一项既不报错也不告警。T11 加了角突族（只有 ironfrost 有 horn 零件），
+// 却漏了 VARIANT_RULES.ironfrost._horn —— 角突于是拿基值 rough 0.34 / metal 0.16
+// 来与铁甲全族（0.24~0.30）「甲面感」共存，游戏机位下亮度只有头壳的 60%；
+// metal 0.16 在无 envMap 场景里还会抽干 diffuse，比全族其他部件都「黑」。
+//
+// 判据只针对**品种专属族**（族表里只有部分品种声明了零件的族，现在就是 horn）：
+// 拥有该族的品种**必须**有自己的 `_<族>` 覆盖。它不能推广到全族 —— 基础族
+// （body/leg/…）三款都有零件，tiger 故意不覆盖某些族（用基值最贴它的蜡质底），
+// 那是设计不是漏项；专属族则不同：基值是按「通用/特写」场景定的，专属族只
+// 在一种品种上出现，没覆盖就等于整族没做过设计。
+{
+  const allFams = new Set(VARIANTS.flatMap((v) => Object.keys(famPartsOf(v))));
+  const exclusive = [...allFams].filter((fam) => VARIANTS.some((v) => famPartsOf(v)[fam]) && !VARIANTS.every((v) => famPartsOf(v)[fam]));
+  const miss = [];
+  for (const fam of exclusive) {
+    for (const v of VARIANTS) {
+      if (famPartsOf(v)[fam] && !VAR_RULES[v]?.['_' + fam]) miss.push(`${v}._${fam}`);
+    }
+  }
+  record(
+    '品种专属族必须有自己的品种覆盖（不静默落回基值）',
+    miss.length === 0,
+    miss.length ? `缺覆盖：${miss.join(', ')}` : `核了 ${exclusive.length} 个专属族（${exclusive.join(',') || '无'}）`
+  );
+}
+
+// 角突与头壳「同一套甲面手感」：rough 必须贴齐（差值 ≤ 0.08，且角突不粗糙于头壳），
+// metal 不得高于头壳 1.5 倍。这条是 T13 直接产物 —— 角突曾 rough 0.34 vs 头壳 0.26、
+// metal 0.16 vs 0.10，在头顶上读成一块与周围壳面不同材质的「贴片」。
+{
+  const v = 'ironfrost';
+  if (!famPartsOf(v).horn) {
+    record('ironfrost 角突与头壳同族手感', false, '族表里没有 horn（测试口径失效）');
+  } else {
+    const horn = perVariant[v].family.horn;
+    const head = perVariant[v].family.head;
+    const okRough = Math.abs(horn.rough - head.rough) <= 0.08 && horn.rough <= head.rough + 1e-6;
+    const okMetal = horn.metal <= head.metal * 1.5 + 1e-6;
+    record(
+      'ironfrost 角突与头壳同族手感（rough 贴齐、metal 不高出）',
+      okRough && okMetal,
+      `角突 ${horn.rough.toFixed(2)}/${horn.metal.toFixed(2)} vs 头壳 ${head.rough.toFixed(2)}/${head.metal.toFixed(2)}`
+    );
+  }
+}
+
 // 金属感只做"不许整体高金属"的守卫：没有 envMap 时高 metal 会把颜色抽干
 const maxMetal = Math.max(
   ...VARIANTS.flatMap((v) => Object.values(perVariant[v].family).map((m) => m.metal))
