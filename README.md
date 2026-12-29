@@ -299,7 +299,7 @@ scripts/check-species-trait.mjs 品种专属特征（15 项：该有的有/不�
 scripts/check-eye.mjs 复眼可读性（14 项：face 特写眼区 p99 高于周围头壳 20%、高光确实来自角膜）
 scripts/check-abdomen-visibility.mjs 腹侧可读性（17 项：vent 视角腹面非黑占比比基线高 ≥15pp、棱线对比 ≥1.2、腿不跟着亮）
 scripts/check-bump.mjs 表面细节（32 项：主力 6 类带 TEXCOORD_0+TANGENT+COLOR_0、bumpMap 只挂有 UV 的、像素差异 ≥1%、体积 ≤25%）
-scripts/check-game-silhouette.mjs 游戏机位辨识度（口径一致性 + 三款两两可辨 + ironfrost 角突几何与材质可读性）
+scripts/check-game-silhouette.mjs 游戏机位辨识度（口径一致性 + 三款两两可辨 + ironfrost 角突几何与材质可读性 + 三款×10 组可读性盘点）
 scripts/animation-check.mjs 动画/材质自检（17 项，含「改名后静默失去材质」检测）
 scripts/inspect-model.mjs + model-inspector.html  逐视角模型截图（/__insp）
 scripts/render.js  Playwright 截图自检
@@ -316,7 +316,7 @@ npm run check:material             # 材质差异自检（32 项，自己起临�
 npm run check:eye                  # 复眼可读性（14 项，自己起临时服务 + SwiftShader 截图）
 npm run check:bump                 # 表面细节（32 项，UV 落盘 / bumpMap 挂载 / 像素可见，自己起临时服务）
 npm run check:abdomen:visibility   # 腹侧可读性（17 项，vent 视角腹面/棱线，自己起临时服务）
-npm run check:game-silhouette      # 游戏机位辨识度（口径 + 三款两两可辨 + 角突在真实对局帧可辨，自己起临时服务）
+npm run check:game-silhouette      # 游戏机位辨识度（口径 + 两两可辨 + 角突几何/材质 + 三款×10 组盘点，自己起临时服务）
 npm run check:snapshot             # 截图回归（需服务端）：与基线逐像素比对，改材质会被抓
 npm run check:snapshot:update      # 确认画面变化符合预期后重建基线（基线入 git）
 node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8 视角模型截图
@@ -339,7 +339,7 @@ node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8
 | `npm run check:eye` | `check-eye.mjs` | face 特写眼区 p99 比周围头壳高 ≥20%，且关掉角膜后亮度明显下降（见下） |
 | `npm run check:bump` | `check-bump.mjs` | 主力 6 类带 TEXCOORD_0+TANGENT+COLOR_0、bumpMap 只挂有 UV 的部件、带/摘 bump 像素差 ≥1%、体积增长 ≤25%（见下） |
 | `npm run check:abdomen:visibility` | `check-abdomen-visibility.mjs` | vent 视角腹面非黑占比 ≥ 基线 +15pp、棱线 vs 邻接腹面 p50 ≥1.2、腿 p50 ≤45（见下） |
-| `npm run check:game-silhouette` | `check-game-silhouette.mjs` | 游戏真实机位（view=game）下的辨识度：镜头口径与 updateCamera 逐项一致、三款两两形状或体色可辨、ironfrost 角突几何与材质仍可读（见下） |
+| `npm run check:game-silhouette` | `check-game-silhouette.mjs` | 游戏真实机位（view=game）下的辨识度：镜头口径与 updateCamera 逐项一致、三款两两形状或体色可辨、ironfrost 角突几何与材质仍可读、三款×10 部件组逐组像素/占比/亮度盘点（见下） |
 | `npm run check:snapshot` | `snapshot-check.mjs` | 截图回归：真实材质渲染 vs 基线逐像素比对（需服务端） |
 
 品种列表在 `check-mirror.mjs` / `check-abdomen.mjs` / `smoke.mjs` 里都**从
@@ -716,7 +716,7 @@ L1 从 3.00 提到 5.00 是 T12 的决定：特写机位 3.00mm 已让 face 视�
 在这套机位下，「轮廓长度」被统一，**「宽」被 46° 俯视投影成「高」**，特写里清楚的
 角突缩到十几像素。于是「特写全绿、游戏里认不出」完全可能，而且没有任何一条断言能抓。
 
-脚本分三层拦：
+脚本分五层拦：
 
 1. **口径一致性**：`scripts/model-inspector.html` 的 `view=game` 把本次镜头参数挂在
    `window.__gameCam`；本脚本按 `updateCamera`/`renderer` 公式**在脚本里独立重算**
@@ -736,6 +736,52 @@ L1 从 3.00 提到 5.00 是 T12 的决定：特写机位 3.00mm 已让 face 视�
    ——「几何上挑出来了，但暗到熔进头壳阴影」。门槛取 90%/85% 而非 85%/80%，是因为修复后
    实测 119%/109% 与头壳/躯干已在同一档亮度，压到 85%/80% 会让「glow 调到 0.12」这种
    轻度回退静默放行。
+5. **全身逐组可读性盘点（T15）**：T13 只钉住角突一族，其余部件在游戏机位下是否读得出
+   仍没人量。第 5 项把模型按解剖部位分成 **10 组**（躯干 / 触角 / 下颚须+唇须 / 眼 /
+   口器 / 左足 / 右足 / 腹节 / 尾须 / 角突），同一页面里逐组切换 mesh 可见性 → `__rerender`
+   → 截图量组。每组断言三件事：**matched ≥ 1**（拦「正则/部件名漂移」的静默空白图 ——
+   检视页 `only/hide` 未匹配时不报错，截出来就是背景色）、**像素 ≥ 组门槛**、**占比与
+   平均亮度落在「实测基线 × 容差带」**。逐款基线记录在 `GROUP_BASELINE`，组门槛
+   `GROUP_MIN_PX`、容差带 `GROUP_PCT_BAND / GROUP_MEAN_BAND` 都是常量区表驱动；
+   角突组只有 ironfrost 有，另两款断言 `matched=0`（别的品种长出未登记族也能抓到）。
+   失败时打印「某款某组：实测 px/占比/mean → 期望区间」并汇总越界明细，不是一行 FAIL。
+   - 容差带取值理由：占比 ±[0.75, 1.30] —— 正常几何微调漂移在 ±5% 内，低于 75% 是
+     部件被砍/遮挡一大块，高于 130% 是猛长或抢占别的部件；平均亮度 ±[0.85, 1.18]
+     —— T13 的教训是材质差一档就能把 mean 拉垮 40%，±15% 容正常明暗调档、拦住
+     「材质族覆盖丢了」；组门槛 = 三款中最小实测 × 0.55 再取整（逐项注释标来源）。
+   - 为什么逐款基线、不给全局区间：组占比的品种差异极大（assassin 触角 12.0% vs
+     tiger 6.2%，三倍），统一区间要么放行 tiger 触角缩水、要么焊死 assassin 的瘦身。
+
+   **逐组实测基线（T15，1440×900 / view=game / gameSep=0.10 / realmat=1）**：
+
+   | 组 | tiger px / 占比 / mean | assassin px / 占比 / mean | ironfrost px / 占比 / mean |
+   |---|---|---|---|
+   | 躯干 body/pron/neck/head/clypeus/wing | 9536 / 74.51% / 51.9 | 5255 / 70.51% / 55.1 | 9565 / 72.99% / 109.9 |
+   | 触角 ant+antbase | 797 / 6.23% / 37.4 | 897 / 12.04% / 49.0 | 690 / 5.27% / 65.5 |
+   | 下颚须+唇须 palp+lab | 119 / 0.93% / 39.1 | 86 / 1.15% / 55.2 | 132 / 1.01% / 64.1 |
+   | 眼 eye/eye_rim/ocellus/cornea | 213 / 1.66% / 43.2 | 118 / 1.58% / 61.3 | 229 / 1.75% / 52.1 |
+   | 口器 mand_base+tooth | 76 / 0.59% / 46.0 | 50 / 0.67% / 63.1 | 86 / 0.66% / 63.6 |
+   | 左足（全部 `_l` 段） | 1734 / 13.55% / 48.1 | 655 / 8.79% / 60.4 | 1776 / 13.55% / 90.0 |
+   | 右足（全部 `_r` 段） | 2171 / 16.96% / 36.6 | 775 / 10.40% / 51.2 | 2293 / 17.50% / 72.7 |
+   | 腹节 abd_ring_1..9 | 741 / 5.79% / 98.6 | 360 / 4.83% / 104.9 | 867 / 6.62% / 119.1 |
+   | 尾须 cer_0..3 | 383 / 2.99% / 40.5 | 248 / 3.33% / 50.1 | 431 / 3.29% / 72.7 |
+   | 角突 horn（仅 ironfrost） | — （无此族） | — （无此族） | 155 / 1.18% / 119.8 |
+   | 全模像素（占比分母） | 12798 | 7453 | 13104 |
+
+   T13 的角突读数（mean 119.8 / n=155）与这里一致 —— 两处同口径、同视图、同材质：
+   角突组的正则只取 `horn_l/r_base|tip` 四个本体网格（`outline_*` 描边壳本来就不在
+   匹配名单里），其余部件被隐藏，所以量到的就是角突自己在画面上的像素。
+   左右足分列统计而不是合并：对局里两侧足投影到同一画面，一侧被遮挡在另一
+   侧的像素里看不出来，合并会掩盖单侧缺失。
+
+   **变异验证（T15，四条都实做过，改一处 → FAIL → 还原 → PASS）**：
+   ① 把 trunk 正则改成 `^never_matches_anything$` → 三款都 FAIL「正则匹配 0 个 mesh」；
+   ② 把 `GROUP_MIN_PX.antenna` 由 380 抬到 800 → tiger 797 / ironfrost 690 两处 FAIL
+   「像素<800」（assassin 897 例外通过 —— 正是「逐款基线」才能区分的）；
+   ③ 把 tiger.eye 基线占比 1.66% 改成 2.40% → tiger.eye 占比 1.66% 越界；
+   ④ 把 tiger.cerci 基线 mean 40.5 改成 50.0 → tiger.cerci 亮度 40.5 越界。
+   变异版本一次跑出 7 项失败并汇总越界明细（4 条明细行），说明断言在拦真实变化，
+   不是常量写死凑绿。
 
 **躯干口径剔除触角/足/尾须**：全模剪影的上下缘永远被触角梢（`ant_l/r`）与爪尖
 （`claw_*`）撑满，三款几乎一样（371×126 / 363×111 / 363×128）—— 那是摆动的细长附件，
