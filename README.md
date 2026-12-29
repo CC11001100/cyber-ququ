@@ -294,7 +294,7 @@ scripts/balance.mjs 难度矩阵与三品种两两胜率回归
 scripts/check-mirror.mjs 左右镜像对称几何断言（三款共 56 对）
 scripts/check-abdomen.mjs 腹部体节棱线 + 距刺/跗爪几何断言
 scripts/model-check.mjs  部件间几何体检（脱离/重叠/退化/整体尺度）
-scripts/material-check.mjs 材质差异自检（34 项：品种手感参数、材质共享、COLOR_0 生效、专属族覆盖守卫）
+scripts/material-check.mjs 材质差异自检（37 项：品种手感参数、材质共享、COLOR_0 生效、专属族覆盖、族类区间矩阵）
 scripts/check-species-trait.mjs 品种专属特征（15 项：该有的有/不该有的没有、剪影抬升、根部贴合、注释-实现一致）
 scripts/check-eye.mjs 复眼可读性（14 项：face 特写眼区 p99 高于周围头壳 20%、高光确实来自角膜）
 scripts/check-abdomen-visibility.mjs 腹侧可读性（17 项：vent 视角腹面非黑占比比基线高 ≥15pp、棱线对比 ≥1.2、腿不跟着亮）
@@ -335,7 +335,7 @@ node scripts/inspect-model.mjs /assets/models/cricket_ironfrost.glb /tmp/m   # 8
 | `npm run check:abdomen` | `check-abdomen.mjs` | 腹节棱线数量/等距/贴腹、距刺与跗爪贴住跗节 |
 | `npm run modelcheck` | `model-check.mjs --strict` | 部件间几何体检（见下，含品种专属关节的条件契约） |
 | `npm run check:species-trait` | `check-species-trait.mjs` | 品种专属特征：该品种有/其余品种没有、剪影抬升 ≥8%、根部插壳不开裂、注释承诺的段真的产出部件 |
-| `npm run check:material` | `material-check.mjs` | 三款材质族逐项比对设计表 + 材质共享 + COLOR_0 生效（见下） |
+| `npm run check:material` | `material-check.mjs` | 三款材质族逐项比对设计表 + 材质共享 + COLOR_0 生效 + 铁甲全族区间矩阵（见下） |
 | `npm run check:eye` | `check-eye.mjs` | face 特写眼区 p99 比周围头壳高 ≥20%，且关掉角膜后亮度明显下降（见下） |
 | `npm run check:bump` | `check-bump.mjs` | 主力 6 类带 TEXCOORD_0+TANGENT+COLOR_0、bumpMap 只挂有 UV 的部件、带/摘 bump 像素差 ≥1%、体积增长 ≤25%（见下） |
 | `npm run check:abdomen:visibility` | `check-abdomen-visibility.mjs` | vent 视角腹面非黑占比 ≥ 基线 +15pp、棱线 vs 邻接腹面 p50 ≥1.2、腿 p50 ≤45（见下） |
@@ -373,7 +373,7 @@ node scripts/model-check.mjs /tmp/mut_head_x5.glb   # 参数可直接给 .glb �
 # → ✗ 关节断开 3.97mm：head ↔ neck（阈值 1mm）   退出码 1
 ```
 
-### `scripts/material-check.mjs`：品种材质差异自检（34 项）
+### `scripts/material-check.mjs`：品种材质差异自检（37 项）
 
 截图回归能抓到"画面变了"，但抓不到"**三款是否真的各有差异**"——三款一起被压暗
 （或三款一起走同一档手感参数），截图回归反而可能因为基线同步更新而全绿。这个脚本
@@ -391,6 +391,9 @@ node scripts/model-check.mjs /tmp/mut_head_x5.glb   # 参数可直接给 .glb �
 | 三款体色线性亮度 ≥ 0.03，且两两比值 ≥ 1.5 | 冷色品种在暖光下渲染成黑块（实测刺客 #1b2a1e 亮度 0.020） |
 | 品种专属族（只有部分品种有零件的族，目前只有 `horn`）必须有 `VARIANT_RULES[品种]._<族>` 覆盖 | 新增专属族时漏写覆盖 → 静默落回基值，角突与铁甲其他族不是一个质感（T13 实测角突 mean 68.3 vs 头壳 99.8） |
 | 角突与头壳同族手感：`|rough差| ≤ 0.08`、`rough ≤ head.rough`、`metal ≤ head.metal × 1.5` | 角突覆盖写成"另一个质感"（锐到反光或糙到哑），在 46° 掠射下读不出甲面感 |
+| ironfrost 每族都已分档（覆盖键 ∪ 实画族，齐了才放行） | 新增族忘进 `FAMILY_CLASS` 就静默生效（T14 变异：加 `_palp` → `未分档：palp` FAIL） |
+| ironfrost 族级 rough 落在所属族类区间：甲面 [0.16,0.32] / 柔面 [0.24,0.85] / 玻璃 [0.06,0.12]，且每个值都等于「基值+品种覆盖」的设计值 | 铁甲整套甲面感某族掉档（T14 变异：`_horn` 0.40 → `甲面 rough=0.40 不在 [0.16,0.32]`；`_body` 0.10 → 同款 FAIL）。分三档而非一个全局区间，是因为复眼 .10 / 角膜 .08 本来就该比甲面锐一倍（check-eye 依赖），塞进甲面区间会把正确模型判错 |
+| 细长件（触角/尾须/棱线）rough ≥ 0.55（三款都断言） | 几像素宽的管/脊变得太光滑 → 一条硬高光反白，形状反而没了（铁甲实测 0.60~0.62，是"不许掉进甲面档"的护栏） |
 | 页面无 JS 错误 / 无外部 URL 请求 | 零外部资源约定（CDN 字体/脚本）被破坏 |
 
 设计表（`MATERIAL_RULES` / `VARIANT_RULES`）是 `export` 出去**直接被本脚本 import** 的，
@@ -405,6 +408,20 @@ node scripts/model-check.mjs /tmp/mut_head_x5.glb   # 参数可直接给 .glb �
    正是为了拦住它才把断言改成语义化的"同族共用一个实例"。
 4. 删掉 `VARIANT_RULES.ironfrost._horn`（T13 加守卫时实测）→ 2 条 FAIL
    （专属族覆盖 + 角突与头壳同族手感），都是新加的两条。
+5. T14 三条：`_horn` rough 0.40 → 族不变量 FAIL（`horn 甲面 rough=0.40 不在 [0.16,0.32]`）；
+   `_body` 0.10（滑进玻璃档）→ 同款 FAIL（`body 甲面 rough=0.10 不在 [0.16,0.32]`）；
+   新增 `_palp` 不进分档表 → `未分档：palp` FAIL。
+
+matrix 实测输出（37 项里的核心一行）：
+
+```
+body=0.30/0.10(甲面) wing=0.28/0.22(柔面) leg=0.42/0.04(柔面) pron=0.24/0.16(甲面)
+head=0.26/0.10(甲面) spine=0.70/0.06(柔面) ridge=0.60/0.08(柔面) antenna=0.62/0.02(柔面)
+cerci=0.60/0.02(柔面) eye=0.10/0.55(玻璃) rim=0.16/0.30(甲面) tooth=0.30/0.34(甲面)
+cornea=0.08/0.18(玻璃) horn=0.22/0.04(甲面)
+```
+
+（柔面区间的下限 0.24 是给「柔面族被甲面覆盖吞成硬块」留的护栏，铁甲实际都在 0.28 以上。）
 
 ### `scripts/snapshot-check.mjs`：截图回归（材质/观感）
 

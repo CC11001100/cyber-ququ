@@ -9,6 +9,10 @@
 //   3. COLOR_0 没被 Three.js 读到 —— vertexColors 为 false 时烘焙的纵向渐变
 //      完全不参与渲染，看起来"GRB 里有 COLOR_0"其实白做。
 //   4. 冷色品种在暖光下发黑 —— 铁甲第一版 body 线性亮度 0.05，渲染成纯黑剪影。
+//   5. 品种「甲面感」掉档（T13/T14）—— 铁甲的锐利高光是 body .30 / head .26 /
+//      pron .24 / rim .16 / horn .22 一整套咬合的；任何一族被拉回基值或新添一族
+//      漏覆盖，画面都不报错，只有那一块甲面突然变哑。守卫按**族类**分档
+//      （甲面 / 柔面 / 玻璃）逐族断言，并把矩阵打进输出。
 //
 // 用法：node scripts/material-check.mjs（需要 playwright；脚本自己起一个临时服务，
 // 绑 127.0.0.1 随机端口，跑完关掉 —— 这样能直接进 npm test，不依赖常驻服务）。
@@ -307,6 +311,108 @@ const maxMetal = Math.max(
   ...VARIANTS.flatMap((v) => Object.values(perVariant[v].family).map((m) => m.metal))
 );
 record('没有部件使用高金属度（无 envMap 时会黑成剪影）', maxMetal <= 0.55, `最高 metal=${maxMetal.toFixed(2)}（上限 0.55）`);
+
+// ---- T14 铁甲霜虬全族材质区间矩阵 ----
+// 为什么不是「一个全局 rough 区间」：T13 只补了 _horn 一项，但铁甲的「甲面感」
+// 是**整套**低粗糙值互相咬合的（body .30 / head .26 / pron .24 / rim .16 /
+// horn .22）。任何一族被后续改动拉回基值（比如再添一族忘了覆盖，或调参误碰
+// _rim），画面不会报错，只有这一块甲面突然变哑。守卫要覆盖 FAMILY_PART
+// 里**每一族**，而不是只盯着 horn。
+//
+// 也不能用一个全局区间：复眼 .10 / 角膜 .08 本来就是「玻璃面」，比甲面锐一倍
+// 是设计（check-eye 依赖这层硬高光），把它们塞进甲面区间会把正确的模型判错。
+// 所以按**族类**分三档 —— 甲面（硬质甲块，锐利高光）、柔面（关节/膜/细长附肢，
+// 保持可辨的哑光）、玻璃（眼与角膜，硬高光但金属度由眼缘承担）：
+//   · 甲面 [0.16, 0.32]：criterion 要求 body/head/pron/rim ≤ 0.32，horn/tooth 同属甲质块一并纳入。
+//     下限 0.16 来自 _rim（眼眶圈要最锐的那一档）；低于它就滑进玻璃面的读法。
+//   · 柔面 [0.24, 0.85]：上限 0.85 给 _leg 类（assassin 0.84 是同类品种的上限，
+//     铁甲没到但留同一口径）；下限 0.24 防「柔面族被甲面覆盖吞成硬块」。
+//     细长件（antenna/cerci/ridge）另有 ≥0.55 的下限单独断言（见下）。
+//   · 玻璃 [0.06, 0.12]：eye 0.10 / cornea 0.08 的实测档；上下各留 0.02~0.04 余量。
+// ⚠ 区间按**实测**留 ±0.02~0.04 余量，不要卡死在当前值 —— 卡死等于禁止调参，
+// 而 T13 之后仍要允许「甲面整体再锐一档」这类有意调整；这条守卫拦的是**掉档**
+// （甲面突然像柔面、柔面突然像甲面），不是微调。
+const FAMILY_CLASS = {
+  // 甲面：硬质甲块，锐利高光 = 铁甲的「甲面感」
+  body: '甲面', head: '甲面', pron: '甲面', rim: '甲面', horn: '甲面', tooth: '甲面',
+  // 柔面：关节/膜/细长附肢，保持哑光可辨
+  wing: '柔面', leg: '柔面', spine: '柔面', ridge: '柔面', antenna: '柔面', cerci: '柔面',
+  // 玻璃：复眼与角膜
+  eye: '玻璃', cornea: '玻璃',
+};
+const CLASS_BAND = {
+  甲面: { lo: 0.16, hi: 0.32 },
+  柔面: { lo: 0.24, hi: 0.85 },
+  玻璃: { lo: 0.06, hi: 0.12 },
+};
+// 族类还要有语义别名兜底：未来给铁甲加一族（比如 _palp）而忘了进 FAMILY_CLASS，
+// 这条会 FAIL 而不是静默放过。口径取**两张表都算**：
+//   a) VARIANT_RULES.ironfrost 的键（= 有人在这里做过设计决策）；
+//   b) rig 里实际出现的族（= 真的画在屏幕上）。
+// 任一族没分档就 FAIL —— 这正是 T14 要防的「新增族静默生效」。
+{
+  const v = 'ironfrost';
+  const ruleFams = Object.keys(VAR_RULES[v] ?? {}).map((k) => k.replace(/^_/, ''));
+  const rigFams = Object.keys(famPartsOf(v));
+  const need = new Set([...ruleFams, ...rigFams]);
+  const unclassified = [...need].filter((f) => !FAMILY_CLASS[f]);
+  record(
+    'ironfrost：每族都已分档（新增族不会被静默放过）',
+    unclassified.length === 0,
+    unclassified.length
+      ? `未分档：${unclassified.join(',')}（请补 FAMILY_CLASS 与区间）`
+      : `核了 ${need.size} 个族 = 覆盖键 ${ruleFams.length}（${ruleFams.join(',')}）+ 实画族 ${rigFams.length}`
+  );
+}
+
+// 矩阵断言：逐族取**实际渲染值**（rig 里读，不是设计表），落在所属族类区间；
+// 同时打印「族 rough/metal ←越界标记」一行，失败时能直接指到哪一族。
+// 矩阵里的每个值还必须等于「基值规则 + 品种覆盖」合成后的设计值：这条复用
+// RADIUS_FAMILIES 段的合成逻辑，保证矩阵不是自己另抄一份数值在自我验证。
+{
+  const v = 'ironfrost';
+  const rows = [];
+  const bad = [];
+  for (const fam of Object.keys(famPartsOf(v))) {
+    const m = perVariant[v].family[fam];
+    if (!m) { bad.push(`${fam}=取不到`); continue; }
+    const cls = FAMILY_CLASS[fam];
+    if (!cls) { bad.push(`${fam}=未分档`); continue; }
+    const band = CLASS_BAND[cls];
+    const expected = { ...MAT_RULES_BASE[fam], ...(VAR_RULES[v]?.['_' + fam] ?? {}) };
+    const roughOk = m.rough >= band.lo - 1e-6 && m.rough <= band.hi + 1e-6;
+    const matchTable = Math.abs(m.rough - expected.rough) <= 1e-6;
+    const mark = roughOk && matchTable ? '' : '←越界';
+    rows.push(`${fam}=${m.rough.toFixed(2)}/${m.metal.toFixed(2)}(${cls})${mark}`);
+    if (!roughOk) bad.push(`${fam} ${cls} rough=${m.rough.toFixed(2)} 不在 [${band.lo},${band.hi}]`);
+    if (!matchTable) bad.push(`${fam} 实测 ${m.rough.toFixed(2)} ≠ 设计表 ${expected.rough}`);
+  }
+  record(
+    'ironfrost：族级 rough 落在所属族类区间（甲面 ≤0.32 / 柔面 / 玻璃分开）',
+    bad.length === 0,
+    rows.join(' ')
+  );
+  if (bad.length) console.log(`    越界明细：${bad.join('；')}`);
+}
+
+// 细长件（触角/尾须/棱线）的专属下限：它们是几像素宽的管/脊，低粗糙度会变成
+// 一条硬高光反白、反而看不出形状。这条对**三款**都成立（设计意图写在
+// VARIANT_RULES 的注释里），不只针对铁甲 —— 所以按全品种断言，阈值 0.55
+// 略低于铁甲实测 0.60~0.62（是「不许掉进甲面档」的护栏，不是精确值）。
+{
+  const LIMB_FAMS = ['antenna', 'cerci', 'ridge'];
+  const thin = [];
+  const bad = [];
+  for (const v of VARIANTS) {
+    for (const fam of LIMB_FAMS) {
+      const m = perVariant[v].family[fam];
+      if (!m) continue; // 族表按品种分层，缺族由 #1 断言兜住
+      thin.push(`${v}.${fam}=${m.rough.toFixed(2)}`);
+      if (m.rough < 0.55 - 1e-6) bad.push(`${v}.${fam}=${m.rough.toFixed(2)} < 0.55`);
+    }
+  }
+  record('细长件（触角/尾须/棱线）保持哑光手感（rough ≥ 0.55）', bad.length === 0, bad.length ? bad.join('；') : thin.join(' '));
+}
 
 // #5 品种 palette 明度必须有可辨的分档（避免"冷色品种在暖光下发黑"）
 const lumOfHex = (hex) => {
